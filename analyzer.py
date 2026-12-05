@@ -1,27 +1,32 @@
 import io
 import os
 import re
-from PIL import Image
+from PIL import Image, ImageOps
 from pypdf import PdfReader
 from reference_labs import compare_labs_against_dataset
 from privacy import redact_pii
 
-KANNADA_PHRASE_MAP = {
-    "after breakfast": "ಬೆಳಗಿನ ಉಪಹಾರದ ನಂತರ",
-    "after lunch": "ಮಧ್ಯಾಹ್ನದ ಊಟದ ನಂತರ",
-    "after dinner": "ರಾತ್ರಿಯ ಊಟದ ನಂತರ",
-    "after meals": "ಊಟದ ನಂತರ",
-    "empty stomach": "ಖಾಲಿ ಹೊಟ್ಟೆಯಲ್ಲಿ",
-    "before breakfast": "ಬೆಳಗಿನ ಉಪಹಾರಕ್ಕೆ ಮೊದಲು",
-    "daily": "ಪ್ರತಿದಿನ",
-    "do not stop early": "ಮಧ್ಯದಲ್ಲಿ ನಿಲ್ಲಿಸಬೇಡಿ",
-    "weakness": "ದೌರ್ಬಲ್ಯ",
-    "fatigue": "ಆಯಾಸ",
-    "follow-up": "ಮರುಪರಿಶೀಲನೆ",
-    "recheck": "ಮತ್ತೆ ಪರೀಕ್ಷಿಸಿ",
-    "supplements": "ಪೂರಕ ಮಾತ್ರೆಗಳು",
-    "walk": "ನಡಿಗೆ",
-    "hydrated": "ಸಾಕಷ್ಟು ನೀರು ಕುಡಿಯಿರಿ",
+TYPO_FIXES = {
+    "hemoglibin": "hemoglobin",
+    "haemoglibin": "hemoglobin",
+    "hb": "hemoglobin",
+    "suger": "sugar",
+    "glukose": "glucose",
+    "thyriod": "thyroid",
+    "thryoid": "thyroid",
+    "medicin": "medicine",
+    "medicne": "medicine",
+    "tablat": "tablet",
+    "folow": "follow",
+    "followup": "follow-up",
+    "folowup": "follow-up",
+    "rechek": "recheck",
+    "weaknes": "weakness",
+    "fatige": "fatigue",
+    "vitmin": "vitamin",
+    "kanada": "kannada",
+    "undrstand": "understand",
+    "explian": "explain",
 }
 
 STUDY_SIGNALS = (
@@ -39,20 +44,50 @@ STUDY_SIGNALS = (
     "biochemistry",
     "exam",
     "question bank",
-    "concept",
 )
 
-CLINICAL_REPORT_SIGNALS = (
+CLINICAL_SIGNALS = (
     "patient name",
     "lab results",
-    "laboratory investigation",
+    "laboratory",
     "observed value",
     "reference range",
     "chief complaint",
     "prescription",
     "follow-up",
     "recheck",
+    "mg/dl",
+    "g/dl",
+    "iu/l",
+    "pg/ml",
+    "ng/ml",
 )
+
+
+def normalize_typos(text: str) -> str:
+    if not text:
+        return ""
+    tokens = re.split(r"(\b\w+\b)", text)
+    fixed = []
+    for tok in tokens:
+        low = tok.lower()
+        if low in TYPO_FIXES:
+            rep = TYPO_FIXES[low]
+            fixed.append(rep.capitalize() if tok[:1].isupper() else rep)
+        else:
+            fixed.append(tok)
+    return "".join(fixed)
+
+
+def _dedupe_lines(lines: list[str]) -> list[str]:
+    seen = set()
+    out = []
+    for line in lines:
+        key = re.sub(r"\W+", " ", (line or "").lower()).strip()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(line.strip())
+    return out
 
 
 def _get_gemini_client():
@@ -66,15 +101,13 @@ def _get_gemini_client():
         return None
 
 
-def classify_document_type(text: str, lab_rows: list[dict] | None = None) -> str:
-    lower = (text or "").lower()
-    has_labs = bool(lab_rows)
-    has_clinical = any(sig in lower for sig in CLINICAL_REPORT_SIGNALS)
-    study_hits = sum(1 for sig in STUDY_SIGNALS if sig in lower)
-
-    if not has_labs and not has_clinical and study_hits >= 1:
-        return "study_material"
-    if not has_labs and study_hits >= 2:
+def classify_doc(text: str, lab_rows: list[dict] | None = None) -> str:
+    low = (text or "").lower()
+    if lab_rows:
+        return "report_or_note"
+    has_clin = any(s in low for s in CLINICAL_SIGNALS)
+    study_hits = sum(1 for s in STUDY_SIGNALS if s in low)
+    if not has_clin and study_hits >= 1:
         return "study_material"
     return "report_or_note"
 
@@ -86,7 +119,7 @@ def extract_text_from_upload(uploaded_file) -> str:
     try:
         raw_bytes = uploaded_file.getvalue()
     except Exception:
-        return "[Could not read uploaded file bytes — please re-upload or paste text.]"
+        return "[Could not read file. Please re-upload or paste text below.]"
 
     if not raw_bytes:
         return "[Uploaded file is empty.]"
@@ -97,273 +130,251 @@ def extract_text_from_upload(uploaded_file) -> str:
     if name.endswith(".pdf"):
         try:
             reader = PdfReader(io.BytesIO(raw_bytes))
-            pages_text = [
-                (page.extract_text() or "").strip()
-                for page in reader.pages[:30]
-            ]
-            text = "\n".join(t for t in pages_text if t).strip()
-            if text:
-                return text
-            return "[Scanned PDF detected — no selectable text layer found. Paste text or upload a clear image.]"
+            max_pages = min(len(reader.pages), 25)
+            chunks = []
+            for idx in range(max_pages):
+                page_txt = (reader.pages[idx].extract_text() or "").strip()
+                if page_txt:
+                    chunks.append(f"--- Page {idx + 1} ---\n{page_txt}")
+            combined = "\n\n".join(chunks).strip()
+            if combined:
+                return combined[:18000]
+            return "[Scanned PDF detected with no selectable text. Upload a clear screenshot/photo or paste text.]"
         except Exception:
-            return "[Could not read this PDF file — check the file or paste text below.]"
+            return "[Could not read this PDF. Try uploading screenshots or pasting text.]"
 
     if name.endswith((".png", ".jpg", ".jpeg", ".webp")):
         client = _get_gemini_client()
         if not client:
-            return "[Image uploaded — GEMINI_API_KEY is not configured for image OCR. Paste or type text below.]"
+            return "[Photo/screenshot received. Set GEMINI_API_KEY for automatic image reading, or paste/type key lines below.]"
         try:
             img = Image.open(io.BytesIO(raw_bytes))
-            img.load()
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((1600, 1600))
             resp = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=[
-                    "Transcribe visible medical or document text accurately without guessing missing words.",
+                    "Read all visible report text, lab numbers, and medicine/follow-up notes accurately without inventing missing text.",
                     img,
                 ],
             )
-            extracted = (resp.text or "").strip()
-            return extracted if extracted else "[No readable text found in image — paste details below if needed.]"
+            txt = (resp.text or "").strip()
+            return txt if txt else "[No clear text found in screenshot/photo. Paste text below if needed.]"
         except Exception:
-            return "[Could not extract text from image right now — paste text below instead.]"
+            return "[Image reading hit a temporary error. Please paste or type the text below.]"
 
-    return "[Unsupported file format — upload .txt, .pdf, .png, .jpg, .jpeg, or .webp.]"
-
-
-def extract_time_cues(text: str) -> list[str]:
-    return re.findall(
-        r"(?i)\b(?:in\s+)?\d+\s*(?:to\s*\d+\s*)?(?:day|days|week|weeks|month|months)\b",
-        text or "",
-    )
+    return "[Unsupported file type. Use .txt, .pdf, .png, .jpg, .jpeg, or .webp.]"
 
 
-def extract_schedule_cues(text: str) -> list[str]:
+def _extract_care_lines(text: str) -> list[str]:
     cues = []
     patterns = [
-        r"(?i)\bafter\s+(?:breakfast|lunch|dinner|food|meals)\b",
-        r"(?i)\bbefore\s+(?:breakfast|lunch|dinner|food|meals)\b",
-        r"(?i)\bempty\s+stomach\b",
-        r"(?i)\b(?:once|twice|thrice)\s+daily\b",
-        r"(?i)\bdo\s+not\s+stop\s+early\b",
+        r"(?i)\b(?:take|start|continue|use)\s+[^\.;\n]{4,90}",
+        r"(?i)\b(?:recheck|repeat|review|follow[- ]?up)\s+[^\.;\n]{3,80}",
+        r"(?i)\b(?:after|before)\s+(?:breakfast|lunch|dinner|meals)\b[^\.;\n]{0,50}",
+        r"(?i)\bempty\s+stomach\b[^\.;\n]{0,50}",
+        r"(?i)\bdo\s+not\s+stop\s+early\b[^\.;\n]{0,40}",
     ]
     for pat in patterns:
         for m in re.findall(pat, text or ""):
-            if m not in cues:
-                cues.append(m)
-    return cues
+            cues.append(m.strip())
+    return _dedupe_lines(cues)[:5]
 
 
-def extract_action_items(text: str) -> list[str]:
-    actions = []
-    word_patterns = (
-        r"\btake\b",
-        r"\bstart\b",
-        r"\bcontinue\b",
-        r"\brecheck\b",
-        r"\brepeat\b",
-        r"\breview\b",
-        r"\bfollow\b",
-        r"\beat\b",
-        r"\bwalk\b",
-        r"\bavoid\b",
-        r"\bdo not stop\b",
+def _build_focused_gemini_payload(text: str, lab_rows: list[dict], extra_question: str = "") -> str:
+    redacted_all, _ = redact_pii(text or "")
+    lines = _dedupe_lines(
+        [ln.strip() for ln in re.split(r"[\n\.]+", redacted_all) if len(ln.strip()) > 3]
     )
-    combined = re.compile("(?i)(?:" + "|".join(word_patterns) + ")")
-    for line in re.split(r"[.\n]+", text or ""):
-        clean = line.strip()
-        if len(clean) > 8 and combined.search(clean):
-            actions.append(clean)
-    return actions[:6]
+    relevant = [
+        ln
+        for ln in lines
+        if any(
+            k in ln.lower()
+            for k in (
+                "lab", "hemoglobin", "hb", "glucose", "sugar", "hba1c", "tsh",
+                "vitamin", "creatinine", "cholesterol", "plan", "take", "tablet",
+                "follow", "review", "day", "week", "complaint", "symptom",
+            )
+        )
+    ]
+    compact_note = "\n".join((relevant or lines)[:12])[:2500]
+    compact_labs = [
+        {
+            "marker": r["Marker"],
+            "value": r["Your Value"],
+            "range": r["Reference Range"],
+            "status": r["Status"],
+        }
+        for r in (lab_rows or [])[:8]
+    ]
+    part = f"Relevant Report Lines (Personal IDs Already Removed):\n{compact_note}\n\nLab Comparison:\n{compact_labs}"
+    if extra_question:
+        part += f"\n\nUser Question (Typos Fixed): {normalize_typos(extra_question)}"
+    return part
 
 
-def _translate_cues_kannada(text: str) -> list[str]:
-    lower = (text or "").lower()
-    matched = []
-    for en, kn in KANNADA_PHRASE_MAP.items():
-        if en in lower:
-            matched.append(f"**{en}** → {kn}")
-    return matched
+def analyze_report_simple(raw_text: str, language: str = "English", use_ai: bool = True) -> dict:
+    cleaned_typos = normalize_typos((raw_text or "").strip())
+    lab_rows = compare_labs_against_dataset(cleaned_typos)
+    doc_type = classify_doc(cleaned_typos, lab_rows)
+    _, masked_items = redact_pii(raw_text or "")
+    care_lines = [] if doc_type == "study_material" else _extract_care_lines(cleaned_typos)
 
-
-def _call_gemini_text(prompt: str) -> str | None:
-    client = _get_gemini_client()
-    if not client:
-        return None
-    try:
-        resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-        out = (resp.text or "").strip()
-        return out if out else None
-    except Exception:
-        return None
-
-
-def analyze_medical_note(raw_text: str, language: str = "English", use_ai: bool = True) -> dict:
-    clean_input = (raw_text or "").strip()
-    lab_rows = compare_labs_against_dataset(clean_input)
-    doc_type = classify_document_type(clean_input, lab_rows)
-    is_study = doc_type == "study_material"
-
-    time_cues = [] if is_study else extract_time_cues(clean_input)
-    schedule_cues = [] if is_study else extract_schedule_cues(clean_input)
-    actions = [] if is_study else extract_action_items(clean_input)
-    redacted_text, masked_items = redact_pii(clean_input)
-    kn_phrases = [] if is_study else _translate_cues_kannada(clean_input)
-
-    if is_study:
+    if doc_type == "study_material":
         if language == "Kannada":
-            fallback_summary = (
-                "### ಅಧ್ಯಯನ / ಸಾಮಾನ್ಯ ದಾಖಲೆ ಗಮನಿಸಲಾಗಿದೆ\n"
-                "- ನೀವು ಅಪ್‌ಲೋಡ್ ಮಾಡಿರುವುದು ವೈಯಕ್ತಿಕ ಲ್ಯಾಬ್ ವರದಿ ಅಥವಾ ವೈದ್ಯರ ಚೀಟಿಯ ಬದಲಾಗಿ **ಅಧ್ಯಯನ ಅಥವಾ ಸಾಮಾನ್ಯ ಮಾಹಿತಿ ದಾಖಲೆ**ಯಾಗಿದೆ.\n"
-                "- ಇದು ವೈಯಕ್ತಿಕ ವರದಿಯಲ್ಲದ ಕಾರಣ ಲ್ಯಾಬ್ ಮೌಲ್ಯ ಹೋಲಿಕೆ ಮತ್ತು ವೈಯಕ್ತಿಕ ಚಿಕಿತ್ಸೆ/ಅನುಸರಣಾ ಹಂತಗಳನ್ನು ನೀಡಲಾಗುವುದಿಲ್ಲ.\n"
-                "- ಈ ವಿಷಯದ ಸಿದ್ಧಾಂತ ಅಥವಾ ಪದಗಳ ಅರ್ಥವನ್ನು ಸರಳವಾಗಿ ತಿಳಿದುಕೊಳ್ಳಲು ಪ್ರಶ್ನೋತ್ತರ ವಿಭಾಗದಲ್ಲಿ ಕೇಳಬಹುದು.\n\n"
-                "*ಸೂಚನೆ: ಇದು ಶೈಕ್ಷಣಿಕ ವಿವರಣೆ ಮಾತ್ರ; ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯ ಅಥವಾ ಸಲಹೆಯಲ್ಲ.*"
+            local_guide = (
+                "### ಅಧ್ಯಯನ / ಸಾಮಾನ್ಯ ಮಾಹಿತಿ ದಾಖಲೆ\n"
+                "- ಇದು ವೈಯಕ್ತಿಕ ಲ್ಯಾಬ್ ವರದಿ ಅಥವಾ ಚಿಕಿತ್ಸಾ ದಾಖಲೆಯಲ್ಲ; ಅಧ್ಯಯನ ಅಥವಾ ಸಾಮಾನ್ಯ ವಿಷಯದ ಪಠ್ಯವಾಗಿದೆ.\n"
+                "- ಆದ್ದರಿಂದ ಇದಕ್ಕೆ ವೈಯಕ್ತಿಕ ಲ್ಯಾಬ್ ಹೋಲಿಕೆ ಅಥವಾ ವೈಯಕ್ತಿಕ ಚಿಕಿತ್ಸಾ ಕ್ರಮಗಳನ್ನು ನೀಡುವುದಿಲ್ಲ.\n"
+                "- ಈ ಪಠ್ಯದ ಯಾವುದಾದರೂ ಪದ ಅಥವಾ ವಿಷಯವನ್ನು ಸರಳವಾಗಿ ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ಕೆಳಗೆ ಕೇಳಬಹುದು."
             )
         else:
-            fallback_summary = (
-                "### Study / General Material Detected\n"
-                "- You uploaded **study or general reference material** rather than a personal lab report or prescription.\n"
-                "- Because this is not a personal report, lab-range comparisons and personal care or follow-up action steps are not provided for it.\n"
-                "- You can ask about specific concepts or terms from the text in the Q&A tab for simple explanations.\n\n"
-                "*Note: Educational comprehension aid only—not a medical diagnosis or personal medical advice.*"
+            local_guide = (
+                "### Study / General Material (Not a Personal Report)\n"
+                "- This looks like study or general reference text rather than a personal lab report or prescription.\n"
+                "- Personal lab comparisons and personal treatment steps are not generated for study material.\n"
+                "- Ask a question below if you want a simple explanation of a concept or term from the text."
             )
-        prompt = (
-            f"You are MediGuide AI, an educational assistant. Respond in {language}.\n"
-            "The user uploaded study/educational text rather than a personal lab report.\n"
-            "State clearly in plain words that this is study/general material (not a personal lab report), "
-            "so personal lab comparisons and personal medical action steps are not given. "
-            "Then give a concise, easy-to-follow educational overview of the study concepts mentioned. "
-            "Do NOT treat study sentences as personal prescriptions or diagnose.\n\n"
-            f"Text:\n{redacted_text}"
-        )
     else:
-        lab_summary_lines = [
-            f"- **{r['Marker']}**: {r['Your Value']} ({r['Status']}; reference {r['Reference Range']}). "
-            f"{r['Kannada Meaning'] if language == 'Kannada' else r['Plain Meaning']}"
-            for r in lab_rows
-        ]
-        if not lab_summary_lines:
-            if language == "Kannada":
-                lab_summary_lines = [
-                    "- ಈ ಪಠ್ಯದಲ್ಲಿ ನಿರ್ದಿಷ್ಟ ಲ್ಯಾಬ್ ಸಂಖ್ಯೆಗಳು ಕಂಡುಬಂದಿಲ್ಲ; ಲಭ್ಯವಿರುವ ಟಿಪ್ಪಣಿಗಳು ಮತ್ತು ಸೂಚನೆಗಳನ್ನು ಮಾತ್ರ ತೋರಿಸಲಾಗಿದೆ."
-                ]
-            else:
-                lab_summary_lines = [
-                    "- No numeric lab values were detected in this text; showing available care notes and follow-up details instead."
-                ]
-
-        if language == "Kannada":
-            phrase_block = (
-                "\n\n### ಮುಖ್ಯ ಪದಗಳ ಅರ್ಥ (Key Terms)\n" + "\n".join(f"- {p}" for p in kn_phrases)
-                if kn_phrases
-                else ""
-            )
-            fallback_summary = (
-                "### ಸರಳ ವಿವರಣೆ (Plain Summary)\n"
-                + "\n".join(lab_summary_lines)
-                + phrase_block
-                + "\n\n### ಮುಂದೇನು ಮಾಡಬೇಕು (Key Next Steps)\n"
-                + ("\n".join(f"- {a}" for a in actions) if actions else "- ವೈದ್ಯರ ಸೂಚನೆಗಳನ್ನು ನಿಯಮಿತವಾಗಿ ಪಾಲಿಸಿ.")
-                + "\n\n*ಸೂಚನೆ: ಇದು ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯವಲ್ಲ. ಯಾವುದೇ ಬದಲಾವಣೆಗೆ ನಿಮ್ಮ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ.*"
-            )
-        else:
-            sched_block = (
-                "\n\n### Detected Routine & Timing Cues\n" + "\n".join(f"- {s}" for s in schedule_cues)
-                if schedule_cues
-                else ""
-            )
-            fallback_summary = (
-                "### Plain-Language Breakdown\n"
-                + "\n".join(lab_summary_lines)
-                + sched_block
-                + "\n\n### Why Consistency Matters & Action Steps\n"
-                + ("\n".join(f"- {a}" for a in actions) if actions else "- Follow the prescribed routine until your review date.")
-                + "\n\n*Note: Educational comprehension aid only—not a medical diagnosis.*"
+        meaning_lines = []
+        for r in lab_rows[:6]:
+            desc = r["Kannada Meaning"] if language == "Kannada" else r["Plain Meaning"]
+            meaning_lines.append(f"- **{r['Marker']} ({r['Your Value']})**: {desc}")
+        if not meaning_lines:
+            meaning_lines.append(
+                "- ಈ ದಾಖಲೆಯಲ್ಲಿ ನಿರ್ದಿಷ್ಟ ಲ್ಯಾಬ್ ಸಂಖ್ಯೆಗಳು ಕಂಡುಬಂದಿಲ್ಲ; ಟಿಪ್ಪಣಿ ಮತ್ತು ಸೂಚನೆಗಳನ್ನು ಮಾತ್ರ ತೋರಿಸಲಾಗಿದೆ."
+                if language == "Kannada"
+                else "- No specific lab numbers matched; showing everyday care notes and follow-up guidance."
             )
 
-        prompt = (
-            f"You are MediGuide AI, a cautious patient-comprehension assistant. Respond in {language}.\n"
-            "Explain the anonymized medical note simply, explain why completing the doctor's initial plan before the follow-up matters, "
-            "and list 3 practical questions to ask the doctor. Do NOT diagnose or prescribe.\n\n"
-            f"Anonymized Note:\n{redacted_text}\n\n"
-            f"Dataset Comparison:\n{lab_rows}\n\n"
-            f"Detected Time Cues: {time_cues} | Schedule Cues: {schedule_cues}"
+        care_block = (
+            "\n".join(f"- {c}" for c in care_lines)
+            if care_lines
+            else (
+                "- ವೈದ್ಯರು ಸೂಚಿಸಿದ ವೇಳಾಪಟ್ಟಿಯಂತೆ ನಿಯಮಿತವಾಗಿ ಅನುಸರಿಸಿ ಮತ್ತು ನಿಗದಿತ ಮರುಪರಿಶೀಲನೆಗೆ ಹೋಗಿ."
+                if language == "Kannada"
+                else "- Follow the doctor's routine steadily and attend your scheduled follow-up review."
+            )
         )
 
-    ai_text = _call_gemini_text(prompt) if use_ai else None
+        if language == "Kannada":
+            local_guide = (
+                "### ದೈನಂದಿನ ಜೀವನದಲ್ಲಿ ಇದರ ಅರ್ಥ\n"
+                + "\n".join(_dedupe_lines(meaning_lines))
+                + "\n\n### ಇದು ಚೇತರಿಕೆಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡುತ್ತದೆ & ಹೇಗೆ ಪಾಲಿಸಬೇಕು\n"
+                + care_block
+                + "\n\n*ಸೂಚನೆ: ಇದು ಕಲಿಕೆ ಮತ್ತು ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ಮಾತ್ರ; ವೈದ್ಯಕೀಯ ಸಲಹೆ ಅಥವಾ ರೋಗನಿರ್ಣಯವಲ್ಲ.*"
+            )
+        else:
+            local_guide = (
+                "### What It Means in Everyday Life\n"
+                + "\n".join(_dedupe_lines(meaning_lines))
+                + "\n\n### How It Helps Recovery & How to Follow\n"
+                + care_block
+                + "\n\n*Note: Educational guide only—not a medical diagnosis or prescription.*"
+            )
+
+    ai_guide = None
+    engine_label = "Local Simple Guide (Privacy-Protected)"
+    if use_ai:
+        client = _get_gemini_client()
+        if client:
+            payload = _build_focused_gemini_payload(cleaned_typos, lab_rows)
+            prompt = (
+                f"You are MediGuide AI. Respond in {language}.\n"
+                "Explain in simple, warm, everyday language (no heavy medical jargon). "
+                "Keep sentences concise with no repeated phrases.\n"
+                "If this is study material, say clearly it is study material and give a simple concept summary without personal medical advice.\n"
+                "If it is a report/note, organize clearly into:\n"
+                "1) Simple Meaning (everyday life)\n"
+                "2) How It Helps Care / Recovery\n"
+                "3) How to Follow Simply\n"
+                "Never diagnose or prescribe.\n\n"
+                f"{payload}"
+            )
+            try:
+                resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+                txt = (resp.text or "").strip()
+                if txt:
+                    ai_guide = txt
+                    engine_label = "Gemini AI (Only Needed Redacted Info Sent)"
+            except Exception:
+                ai_guide = None
+
     return {
         "doc_type": doc_type,
         "lab_rows": lab_rows,
-        "time_cues": time_cues,
-        "schedule_cues": schedule_cues,
-        "actions": actions,
-        "redacted_text": redacted_text,
         "masked_items": masked_items,
-        "summary": ai_text if ai_text else fallback_summary,
-        "mode": "Gemini AI (PII-Redacted)" if ai_text else "Local Deterministic Mode",
+        "guide_text": ai_guide if ai_guide else local_guide,
+        "engine": engine_label,
+        "normalized_text": cleaned_typos,
     }
 
 
-def answer_patient_question(
+def ask_report_question(
     question: str,
     raw_text: str,
     lab_rows: list[dict],
     language: str = "English",
     use_ai: bool = True,
 ) -> str:
-    clean_text = (raw_text or "").strip()
-    doc_type = classify_document_type(clean_text, lab_rows)
-    redacted_text, _ = redact_pii(clean_text)
+    fixed_q = normalize_typos((question or "").strip())
+    fixed_note = normalize_typos((raw_text or "").strip())
+    if not fixed_q:
+        return "Please type a question."
 
-    prompt = (
-        f"You are MediGuide AI answering a follow-up question in {language}.\n"
-        "Answer ONLY using the provided anonymized document, lab comparison, and general health-literacy education. "
-        "If the document is study material, explain the educational concept clearly without giving personal medical advice. "
-        "If the answer is not in the document, say so clearly and suggest asking a doctor. Never diagnose or prescribe.\n\n"
-        f"Document Type: {doc_type}\n"
-        f"Anonymized Document:\n{redacted_text}\n\n"
-        f"Lab Comparison:\n{lab_rows}\n\n"
-        f"Question: {question}"
-    )
-    ai_reply = _call_gemini_text(prompt) if use_ai else None
-    if ai_reply:
-        return ai_reply
+    doc_type = classify_doc(fixed_note, lab_rows)
 
-    q_low = (question or "").lower()
-    matched = [r for r in (lab_rows or []) if r["Marker"].lower() in q_low]
-    if matched:
-        r = matched[0]
-        meaning = r["Kannada Meaning"] if language == "Kannada" else r["Plain Meaning"]
-        return (
-            f"**{r['Marker']}** in your report is **{r['Your Value']}** "
-            f"(reference range: **{r['Reference Range']}** — *{r['Status']}*).\n\n"
-            f"{meaning}\n\nPlease confirm target levels with your doctor during your follow-up."
-        )
+    if use_ai:
+        client = _get_gemini_client()
+        if client:
+            payload = _build_focused_gemini_payload(fixed_note, lab_rows, extra_question=fixed_q)
+            prompt = (
+                f"You are MediGuide AI helping someone understand their report or note in {language}.\n"
+                "Answer in plain, everyday, easy-to-understand sentences. Explain how it helps and how to follow if relevant. "
+                "If the text is study material, explain the concept simply without personal medical advice. "
+                "Never diagnose or prescribe.\n\n"
+                f"{payload}"
+            )
+            try:
+                resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+                txt = (resp.text or "").strip()
+                if txt:
+                    return txt
+            except Exception:
+                pass
+
+    q_low = fixed_q.lower()
+    for r in (lab_rows or []):
+        m_low = r["Marker"].lower()
+        if any(word in q_low for word in m_low.split() if len(word) > 2):
+            meaning = r["Kannada Meaning"] if language == "Kannada" else r["Plain Meaning"]
+            if language == "Kannada":
+                return (
+                    f"**{r['Marker']} ({r['Your Value']})**: {meaning}\n"
+                    "ಸೂಚಿಸಿದ ಸಮಯದಂತೆ ಕ್ರಮ ಪಾಲಿಸಿ ಮತ್ತು ವೈದ್ಯರ ಮರುಪರಿಶೀಲನೆಯಲ್ಲಿ ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ."
+                )
+            return (
+                f"**{r['Marker']} ({r['Your Value']})**: {meaning}\n"
+                "Follow your care routine consistently and check target goals with your doctor at follow-up."
+            )
+
+    care = _extract_care_lines(fixed_note)
+    if care and doc_type != "study_material":
+        if language == "Kannada":
+            return "ವರದಿಯ ಪ್ರಕಾರ ಗಮನಿಸಬೇಕಾದ ಪ್ರಮುಖ ಕ್ರಮಗಳು:\n" + "\n".join(f"- {c}" for c in care[:3])
+        return "Key steps from your note to follow:\n" + "\n".join(f"- {c}" for c in care[:3])
 
     if doc_type == "study_material":
-        if language == "Kannada":
-            return (
-                "ಇದು ಅಧ್ಯಯನ/ಸಾಮಾನ್ಯ ದಾಖಲೆಯಾಗಿರುವುದರಿಂದ ವೈಯಕ್ತಿಕ ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡಲಾಗುವುದಿಲ್ಲ. "
-                "ದಾಖಲೆಯಲ್ಲಿರುವ ವಿಷಯದ ಅರ್ಥವನ್ನು ಸರಳವಾಗಿ ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ನಿರ್ದಿಷ್ಟ ಪದ ಅಥವಾ ವಿಷಯವನ್ನು ಕೇಳಿ."
-            )
         return (
-            "Since this is study/general material rather than a personal lab report, I cannot give personal medical advice from it. "
-            "Ask about a specific term or concept in the text and I can explain it in simple words."
-        )
-
-    cues = extract_time_cues(clean_text)
-    sched = extract_schedule_cues(clean_text)
-    actions = extract_action_items(clean_text)
-    if any(w in q_low for w in ("when", "follow", "days", "stop", "tablet", "medicine", "why", "how", "eat", "food")):
-        cue_txt = ", ".join(cues) if cues else "the review date noted by your doctor"
-        sched_txt = f" ({', '.join(sched)})" if sched else ""
-        act_txt = "; ".join(actions[:2]) if actions else "follow the prescribed starter plan"
-        return (
-            f"Based on your report, your doctor noted: **{act_txt}**{sched_txt}, "
-            f"with a review timeline around **{cue_txt}**. "
-            "Starter treatments often need consistent use until the follow-up test so your doctor can measure real progress—please consult your doctor before stopping early."
+            "ಇದು ಅಧ್ಯಯನ ಪಠ್ಯವಾಗಿರುವುದರಿಂದ ವೈಯಕ್ತಿಕ ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡುವುದಿಲ್ಲ; ವಿಷಯದ ಸರಳ ಅರ್ಥವನ್ನು ಮಾತ್ರ ತಿಳಿಸಬಹುದು."
+            if language == "Kannada"
+            else "This is study material rather than a personal report, so I can only explain the topic simply rather than give personal medical advice."
         )
 
     return (
-        "Based on your uploaded report, I can help clarify any lab marker shown above, timing notes, or your follow-up schedule. "
-        "For medical decisions or new symptoms, please check directly with your doctor."
+        "ಈ ವರದಿ ಅಥವಾ ಟಿಪ್ಪಣಿಯ ಆಧಾರದ ಮೇಲೆ ಸರಳ ಅರ್ಥ ಮತ್ತು ಫಾಲೋ-ಅಪ್ ಹಂತಗಳನ್ನು ವಿವರಿಸಬಹುದು; ವೈದ್ಯಕೀಯ ನಿರ್ಧಾರಕ್ಕೆ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ."
+        if language == "Kannada"
+        else "I can explain what your report points mean and how to follow your review steps in simple words—please confirm medical decisions with your doctor."
     )
