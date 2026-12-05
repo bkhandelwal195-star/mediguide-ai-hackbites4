@@ -155,22 +155,23 @@ def extract_schedule_cues(text: str) -> list[str]:
 
 def extract_action_items(text: str) -> list[str]:
     actions = []
-    keywords = (
-        "take",
-        "start",
-        "continue",
-        "recheck",
-        "repeat",
-        "review",
-        "follow",
-        "eat",
-        "walk",
-        "avoid",
-        "do not stop",
+    word_patterns = (
+        r"\btake\b",
+        r"\bstart\b",
+        r"\bcontinue\b",
+        r"\brecheck\b",
+        r"\brepeat\b",
+        r"\breview\b",
+        r"\bfollow\b",
+        r"\beat\b",
+        r"\bwalk\b",
+        r"\bavoid\b",
+        r"\bdo not stop\b",
     )
+    combined = re.compile("(?i)(?:" + "|".join(word_patterns) + ")")
     for line in re.split(r"[.\n]+", text or ""):
         clean = line.strip()
-        if len(clean) > 8 and any(k in clean.lower() for k in keywords):
+        if len(clean) > 8 and combined.search(clean):
             actions.append(clean)
     return actions[:6]
 
