@@ -1,260 +1,331 @@
-from datetime import date
+from datetime import date, datetime
 import pandas as pd
 import streamlit as st
-from analyzer import analyze_medical_note, answer_patient_question, extract_text_from_upload
+from analyzer import (
+    analyze_medical_note,
+    answer_patient_question,
+    extract_text_from_upload,
+)
 from db import (
+    add_checklist_item,
     add_checkin,
+    get_checklist,
     get_checkins,
     get_plan,
     init_db,
+    save_plan,
+    toggle_checklist_item,
     verify_or_register_user,
 )
 from reference_labs import SAMPLE_NOTES, load_reference_dataset
 
-st.set_page_config(page_title="MediGuide AI", page_icon="🩺", layout="centered")
+st.set_page_config(
+    page_title="MediGuide AI",
+    page_icon="🩺",
+    layout="wide",
+)
 init_db()
 
 st.markdown(
     """
     <style>
-    .block-container {max-width: 760px; padding-top: 1.1rem; padding-bottom: 2.2rem;}
-    .hero-banner {
-        background: linear-gradient(135deg, #134e4a 0%, #1e3a8a 100%);
-        color: #ffffff;
-        padding: 16px 18px;
-        border-radius: 12px;
-        margin-bottom: 12px;
-    }
-    .hero-banner h2 {margin: 0 0 4px 0; font-size: 1.3rem; color: #ffffff;}
-    .hero-banner p {margin: 0; font-size: 0.9rem; color: #dbeafe;}
+        .stApp {
+            background-color: #f4f7fb;
+        }
+        .mg-hero {
+            background: linear-gradient(135deg, #16243b 0%, #243b61 100%);
+            color: #ffffff;
+            padding: 20px 24px;
+            border-radius: 14px;
+            margin-bottom: 14px;
+        }
+        .mg-hero h1 {
+            color: #ffffff;
+            font-size: 1.6rem;
+            margin: 0 0 6px 0;
+        }
+        .mg-hero p {
+            color: #dbeafe;
+            margin: 0;
+        }
+        .mg-card {
+            background-color: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin-bottom: 12px;
+        }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-UI = {
-    "English": {
-        "title": "MediGuide AI",
-        "sub": "Upload a report or document, see clear results right away, and tap if anything is unclear.",
-        "tabs": ["Report", "Ask Inline", "Profile & Logs"],
-        "upload_lbl": "Upload report, multi-page PDF, study PDF, or photo (.txt, .pdf, .png, .jpg, .webp)",
-        "sample_lbl": "Or pick a sample to test",
-        "analyze_btn": "Analyze Now",
-        "uploaded_ok": "Uploaded:",
-        "results_ok": "Done! Here is what was found:",
-        "plain_hdr": "Everyday Words vs. Doctor Details",
-        "ask_title": "Don't understand? Tap here to ask",
-        "ask_btn": "Get Answer",
-        "profile_hdr": "Account & Saved Activity",
-    },
-    "Kannada": {
-        "title": "MediGuide AI",
-        "sub": "ವರದಿ ಅಥವಾ ದಾಖಲೆ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ, ತಕ್ಷಣ ಫಲಿತಾಂಶ ನೋಡಿ, ಅರ್ಥವಾಗದಿದ್ದರೆ ಇಲ್ಲೇ ಕೇಳಿ.",
-        "tabs": ["ವರದಿ", "ಇಲ್ಲೇ ಕೇಳಿ", "ಪ್ರೊಫೈಲ್ ಮತ್ತು ದಾಖಲೆ"],
-        "upload_lbl": "ವರದಿ, ಬಹು-ಪುಟ PDF, ಅಧ್ಯಯನ PDF ಅಥವಾ ಫೋಟೋ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ (.txt, .pdf, .png, .jpg, .webp)",
-        "sample_lbl": "ಅಥವಾ ಪರೀಕ್ಷಿಸಲು ಮಾದರಿ ಆರಿಸಿ",
-        "analyze_btn": "ಈಗಲೇ ವಿಶ್ಲೇಷಿಸಿ",
-        "uploaded_ok": "ಅಪ್‌ಲೋಡ್ ಆಗಿದೆ:",
-        "results_ok": "ಸಿದ್ಧವಾಗಿದೆ! ಮುಖ್ಯ ವಿವರಗಳು:",
-        "plain_hdr": "ಸರಳ ಮಾತು vs ವೈದ್ಯರ ವಿವರ",
-        "ask_title": "ಅರ್ಥವಾಗಲಿಲ್ಲವೇ? ಇಲ್ಲಿ ತಟ್ಟಿ ಕೇಳಿ",
-        "ask_btn": "ಉತ್ತರ ಪಡೆಯಿರಿ",
-        "profile_hdr": "ಖಾತೆ ಮತ್ತು ಉಳಿಸಿದ ವಿವರಗಳು",
-    },
-}
-
-STATUS_MAP = {
-    "English": {
-        "Below Reference Range": "Low",
-        "Above Reference Range": "High",
-        "Within Reference Range": "Normal",
-    },
-    "Kannada": {
-        "Below Reference Range": "ಕಡಿಮೆ (Low)",
-        "Above Reference Range": "ಹೆಚ್ಚು (High)",
-        "Within Reference Range": "ಸಾಮಾನ್ಯ (Normal)",
-    },
-}
-
 with st.sidebar:
-    st.markdown("### 🩺 MediGuide AI")
+    st.title("🩺 MediGuide AI")
+    st.caption("Understand → Ask → Track → Prepare")
+
+    account_choice = st.selectbox(
+        "Select Account",
+        ["demo_patient", "private_user_2", "Create / Custom ID"],
+    )
+    if account_choice == "Create / Custom ID":
+        raw_uid = st.text_input("Custom User ID", value="patient_3").strip() or "patient_3"
+        default_pin_hint = ""
+    else:
+        raw_uid = account_choice
+        default_pin_hint = "1234" if raw_uid == "demo_patient" else "5678"
+
+    pin_input = st.text_input(
+        "Account PIN (demo: 1234 | user2: 5678)",
+        value=default_pin_hint,
+        type="password",
+        max_chars=8,
+    )
+    unlocked, auth_msg = verify_or_register_user(raw_uid, pin_input)
+    if unlocked:
+        st.success(auth_msg)
+    else:
+        st.error(auth_msg)
+        st.stop()
+
+    user_id = raw_uid
     language = st.radio("Language / ಭಾಷೆ", ["English", "Kannada"], horizontal=True)
+    response_mode = st.selectbox(
+        "Response Consistency Mode",
+        ["Consistent Local + Dataset", "Use Gemini AI (When Key Set)"],
+        index=0,
+    )
+    use_ai = response_mode == "Use Gemini AI (When Key Set)"
+
+    plan = get_plan(user_id)
+    try:
+        due = datetime.strptime(plan["follow_up_date"], "%Y-%m-%d").date()
+        days_left = (due - date.today()).days
+        if days_left < 0:
+            st.error(f"Follow-up reached ({abs(days_left)} d ago)")
+        elif days_left == 0:
+            st.warning("Follow-up is TODAY")
+        elif days_left <= 3:
+            st.warning(f"Follow-up due soon ({days_left} d)")
+        else:
+            st.info(f"Next review in {days_left} days ({due})")
+    except Exception:
+        pass
+
+    st.divider()
+    st.markdown("**Privacy & Safety Guardrails**")
     st.caption(
-        "• ವೈಯಕ್ತಿಕ ಮಾಹಿತಿಯನ್ನು ಮರೆಮಾಡಿದ ನಂತರವೇ ಹಿನ್ನೆಲೆಯಲ್ಲಿ ವಿಶ್ಲೇಷಿಸಲಾಗುತ್ತದೆ.\n• ಇದು ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯವಲ್ಲ."
-        if language == "Kannada"
-        else "• Personal info is masked locally before background AI calls.\n• Educational guide only—not a medical diagnosis."
+        "• PIN-locked per-user SQLite storage.\n"
+        "• Local PII redaction strips names, phones & IDs before AI calls.\n"
+        "• Educational aid only—not a medical diagnosis."
     )
 
-T = UI[language]
-
 st.markdown(
-    f"""
-    <div class="hero-banner">
-        <h2>🩺 {T['title']}</h2>
-        <p>{T['sub']}</p>
+    """
+    <div class="mg-hero">
+        <h1>MediGuide AI — Making Medical Information Easier to Understand</h1>
+        <p>Compare lab values against the reference dataset, check local privacy redaction, ask follow-up questions, and track care steps.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-tab_report, tab_ask, tab_profile = st.tabs(T["tabs"])
+tab1, tab2, tab3, tab4 = st.tabs([
+    "1. Understand & Compare",
+    "2. Ask Report Chat",
+    "3. Track Progress",
+    "4. Follow-Up Brief",
+])
 
-# --- FRONT SCREEN: FRESH START, NO PRE-LOADED DEMO OR PAST HISTORY ---
-with tab_report:
-    with st.container(border=True):
+with tab1:
+    col_in, col_out = st.columns([1, 1.15])
+    with col_in:
+        st.subheader("Report / Document Input")
+        sample_choice = st.selectbox("Load Sample Case", list(SAMPLE_NOTES.keys()))
         uploaded = st.file_uploader(
-            T["upload_lbl"],
+            "Or upload report / study file / photo (.txt, .pdf, .png, .jpg, .webp)",
             type=["txt", "pdf", "png", "jpg", "jpeg", "webp"],
-            key="main_upload_widget",
         )
-        sample_choice = st.selectbox(T["sample_lbl"], ["—"] + list(SAMPLE_NOTES.keys()), index=0)
 
-        if uploaded is not None:
-            sig = f"upload:{uploaded.name}:{uploaded.size}"
-            if st.session_state.get("source_sig") != sig:
-                st.session_state["source_sig"] = sig
-                st.session_state["report_text_val"] = extract_text_from_upload(uploaded)
-                st.session_state["source_label"] = uploaded.name
-                st.session_state["analysis_result"] = None
-        elif sample_choice != "—":
-            sig = f"sample:{sample_choice}"
-            if st.session_state.get("source_sig") != sig:
-                st.session_state["source_sig"] = sig
-                st.session_state["report_text_val"] = SAMPLE_NOTES[sample_choice]
-                st.session_state["source_label"] = sample_choice
-                st.session_state["analysis_result"] = None
+        upload_sig = f"{uploaded.name}:{uploaded.size}" if uploaded is not None else None
+        if upload_sig and st.session_state.get("last_upload_sig") != upload_sig:
+            st.session_state["last_upload_sig"] = upload_sig
+            st.session_state["note_text_draft"] = extract_text_from_upload(uploaded)
+        elif not upload_sig and st.session_state.get("last_sample_choice") != sample_choice:
+            st.session_state["last_sample_choice"] = sample_choice
+            st.session_state["note_text_draft"] = SAMPLE_NOTES[sample_choice]
+        elif "note_text_draft" not in st.session_state:
+            st.session_state["note_text_draft"] = SAMPLE_NOTES[sample_choice]
 
-        if st.session_state.get("source_label"):
-            st.success(f"✅ {T['uploaded_ok']} **{st.session_state['source_label']}**")
-
-        current_val = st.session_state.get("report_text_val", "")
-        with st.expander("View / Edit Extracted Text", expanded=bool(current_val and uploaded is None and sample_choice == "—")):
-            edited = st.text_area(
-                "Report Text",
-                value=current_val,
-                height=115,
-                placeholder="Paste lab lines, multi-page notes, or study text if needed...",
-                label_visibility="collapsed",
-            )
-            st.session_state["report_text_val"] = edited
-
-        go_btn = st.button(T["analyze_btn"], type="primary", use_container_width=True)
-
-    active_text = st.session_state.get("report_text_val", "").strip()
-    if go_btn:
-        if not active_text:
-            st.warning(
-                "Please upload a file or pick a sample first."
-                if language == "English"
-                else "ಮೊದಲು ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ ಅಥವಾ ಮಾದರಿ ಆರಿಸಿ."
-            )
-        else:
-            try:
-                st.session_state["analysis_result"] = analyze_medical_note(active_text, language=language)
-                st.session_state["analysis_lang"] = language
-            except Exception as exc:
-                st.error(f"Could not analyze input cleanly: {exc}")
-
-    result = st.session_state.get("analysis_result")
-    if result is not None and st.session_state.get("analysis_lang") != language and active_text:
-        try:
-            result = analyze_medical_note(active_text, language=language)
-            st.session_state["analysis_result"] = result
-            st.session_state["analysis_lang"] = language
-        except Exception:
-            pass
-
-    if result is not None:
-        st.success(f"✨ {T['results_ok']} ({result.get('doc_type', 'Document')})")
-
-        if result.get("lab_rows"):
-            st.subheader(T["plain_hdr"])
-            for row in result["lab_rows"]:
-                status_text = STATUS_MAP[language].get(row["Status"], row["Status"])
-                with st.container(border=True):
-                    st.markdown(f"**{row['Marker']}** — `{status_text}`")
-                    st.write(f"**Everyday meaning:** {row.get('Everyday Meaning', row['Plain Meaning'])}")
-                    clinical_note = row["Kannada Meaning"] if language == "Kannada" else row["Plain Meaning"]
-                    st.caption(
-                        f"Doctor / Lab details: {row['Your Value']} (Normal: {row['Reference Range']}) — {clinical_note}"
-                    )
-
-        st.markdown(result.get("summary", ""))
-
-        with st.expander("Privacy & Redacted Text Check", expanded=False):
-            if result.get("masked_items"):
-                st.caption("Modified/masked before background AI: " + ", ".join(result["masked_items"]))
-            st.code(result.get("redacted_text", "")[:2500])
-
-        with st.expander(f"💬 {T['ask_title']}", expanded=False):
-            quick_prompt = st.selectbox(
-                "Quick questions",
-                [
-                    "What could these results mean in simple words?",
-                    "Why should I not stop medicine early?",
-                    "Summarize the main points clearly",
-                ],
-                key="inline_quick_select",
-            )
-            q_text = st.text_input("Type your question (typos okay)", value=quick_prompt, key="inline_q_box")
-            if st.button(T["ask_btn"], key="inline_submit_btn"):
-                if not q_text.strip():
-                    st.warning("Type a question first.")
-                else:
-                    try:
-                        ans = answer_patient_question(q_text.strip(), active_text, result.get("lab_rows", []), language=language)
-                        st.markdown(ans)
-                    except Exception as exc:
-                        st.error(f"Could not answer right now: {exc}")
-
-# --- DEDICATED INLINE ASK VIEW ---
-with tab_ask:
-    st.subheader(f"💬 {T['ask_title']}")
-    txt_for_ask = st.session_state.get("report_text_val", "").strip()
-    rows_for_ask = (st.session_state.get("analysis_result") or {}).get("lab_rows", [])
-    if not txt_for_ask:
-        st.info("Upload or select a report/document on the **Report** tab first.")
-    else:
-        tab2_question = st.text_input("Ask anything (typos okay)", placeholder="e.g. Why is my hemoglobn low or what does this study pdf say?", key="tab2_input")
-        if st.button(T["ask_btn"], type="primary", key="tab2_btn"):
-            if tab2_question.strip():
-                try:
-                    ans = answer_patient_question(tab2_question.strip(), txt_for_ask, rows_for_ask, language=language)
-                    with st.container(border=True):
-                        st.markdown(ans)
-                except Exception as exc:
-                    st.error(f"Could not answer right now: {exc}")
-
-# --- PROFILE & SAVED LOGS (KEPT OFF THE FRONT SCREEN) ---
-with tab_profile:
-    st.subheader(T["profile_hdr"])
-    acc_name = st.selectbox("Account", ["demo_patient", "private_user_2"])
-    acc_pin = st.text_input("PIN", value="1234" if acc_name == "demo_patient" else "5678", type="password", max_chars=8)
-    is_ok, auth_text = verify_or_register_user(acc_name, acc_pin)
-    if not is_ok:
-        st.error(auth_text)
-    else:
-        st.success(auth_text)
-        plan_info = get_plan(acc_name)
-        st.caption(f"Follow-up date: {plan_info['follow_up_date']} • {plan_info['reminder_note']}")
-
-        with st.form("profile_log_form", clear_on_submit=True):
-            c1, c2 = st.columns(2)
-            sev_val = c1.slider("Symptom level (1–5)", 1, 5, 3)
-            adh_val = c2.selectbox("Followed plan?", ["Yes", "Partly", "No"])
-            note_val = st.text_input("Note")
-            if st.form_submit_button("Save Log"):
-                add_checkin(acc_name, date.today().isoformat(), sev_val, adh_val, note_val)
-                st.success("Saved")
-
-        saved_rows = get_checkins(acc_name)
-        if saved_rows:
-            st.dataframe(pd.DataFrame(saved_rows)[["checkin_date", "severity", "adherence", "note"]], use_container_width=True, hide_index=True)
-
-        brief_out = "\n".join(
-            f"{item['checkin_date']}: severity {item['severity']}/5 ({item['adherence']}) - {item['note']}"
-            for item in saved_rows[-5:]
+        note_text = st.text_area(
+            "Document Text (Editable)",
+            key="note_text_draft",
+            height=220,
         )
-        st.download_button("Download Brief (.txt)", data=brief_out or "No logs yet.", file_name=f"{acc_name}_brief.txt")
-        with st.expander("20-Marker Reference Table"):
-            st.dataframe(load_reference_dataset(), use_container_width=True, hide_index=True)
+        run_btn = st.button("Analyze & Compare", type="primary", use_container_width=True)
+
+    state_key = f"{language}|{use_ai}|{note_text}"
+    if run_btn or "analysis_cache" not in st.session_state or st.session_state.get("analysis_key") != state_key:
+        st.session_state["analysis_cache"] = analyze_medical_note(
+            note_text,
+            language=language,
+            use_ai=use_ai,
+        )
+        st.session_state["analysis_key"] = state_key
+
+    analysis = st.session_state["analysis_cache"]
+
+    with col_out:
+        st.subheader("Structured Breakdown")
+        st.caption(f"Mode: **{analysis['mode']}** | Document Type: **{analysis['doc_type']}**")
+
+        if analysis["masked_items"]:
+            st.success(
+                f"Privacy Shield Active — Redacted locally before AI: {', '.join(analysis['masked_items'])}"
+            )
+            with st.expander("View Privacy-Redacted Text"):
+                st.code(analysis["redacted_text"])
+
+        if analysis["lab_rows"]:
+            st.markdown("**Lab Values vs. Reference Dataset**")
+            df_labs = pd.DataFrame(analysis["lab_rows"])[
+                ["Marker", "Your Value", "Reference Range", "Status"]
+            ]
+            st.dataframe(df_labs, use_container_width=True, hide_index=True)
+
+        if analysis["time_cues"]:
+            st.info(f"Detected Follow-Up Time Cues: **{', '.join(analysis['time_cues'])}**")
+
+        st.markdown(analysis["summary"])
+
+        if analysis["actions"]:
+            st.markdown("**Add Extracted Actions to Checklist**")
+            for idx, act in enumerate(analysis["actions"]):
+                c1, c2 = st.columns([5, 1])
+                c1.write(f"• {act}")
+                if c2.button("➕", key=f"add_act_{idx}"):
+                    add_checklist_item(user_id, act)
+                    st.toast("Added to checklist!")
+
+with tab2:
+    st.subheader("Ask About Your Document (Grounded Q&A)")
+    chat_key = f"chat_history_{user_id}"
+    if chat_key not in st.session_state:
+        st.session_state[chat_key] = [
+            {
+                "role": "assistant",
+                "content": "Ask a question about your uploaded document—such as a lab marker meaning, follow-up timeline, or a concept in the text.",
+            }
+        ]
+
+    for msg in st.session_state[chat_key]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    user_q = st.chat_input("Type your question here...")
+    if user_q:
+        st.session_state[chat_key].append({"role": "user", "content": user_q})
+        with st.chat_message("user"):
+            st.markdown(user_q)
+
+        reply = answer_patient_question(
+            question=user_q,
+            raw_text=st.session_state.get("note_text_draft", ""),
+            lab_rows=analysis["lab_rows"],
+            language=language,
+            use_ai=use_ai,
+        )
+        st.session_state[chat_key].append({"role": "assistant", "content": reply})
+        with st.chat_message("assistant"):
+            st.markdown(reply)
+
+with tab3:
+    st.subheader(f"Daily Recovery & Adherence Log ({user_id})")
+    with st.form("checkin_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        c_date = c1.date_input("Date", value=date.today())
+        severity = c2.slider("Symptom Severity (1 = Mild, 5 = Severe)", 1, 5, 3)
+        adherence = c3.selectbox("Followed Plan Today?", ["Yes", "Partly", "No"])
+        note = st.text_input("Short Note (e.g., energy level, side effects)")
+        if st.form_submit_button("Save Daily Check-In", type="primary"):
+            add_checkin(user_id, c_date.isoformat(), severity, adherence, note)
+            st.success("Check-in saved!")
+
+    rows = get_checkins(user_id)
+    if rows:
+        df_c = pd.DataFrame(rows)
+        st.line_chart(df_c.set_index("checkin_date")["severity"], height=220)
+        st.dataframe(
+            df_c[["checkin_date", "severity", "adherence", "note"]],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info("No check-ins logged for this account yet.")
+
+with tab4:
+    col_p, col_b = st.columns([1, 1.1])
+    with col_p:
+        st.subheader("Follow-Up Plan & Checklist")
+        with st.form("plan_form"):
+            p_name = st.text_input("Patient Name", value=plan["patient_name"])
+            c_name = st.text_input("Doctor / Clinic", value=plan["clinic_name"])
+            f_date = st.date_input(
+                "Target Follow-Up Date",
+                value=datetime.strptime(plan["follow_up_date"], "%Y-%m-%d").date(),
+            )
+            r_note = st.text_input("Follow-Up Goal", value=plan["reminder_note"])
+            if st.form_submit_button("Save Plan"):
+                save_plan(user_id, p_name, c_name, f_date.isoformat(), r_note)
+                st.success("Follow-up plan saved!")
+
+        new_task = st.text_input("Add Checklist Item")
+        if st.button("Add Task"):
+            add_checklist_item(user_id, new_task)
+            st.rerun()
+
+        items = get_checklist(user_id)
+        for it in items:
+            checked = st.checkbox(
+                it["item"],
+                value=bool(it["done"]),
+                key=f"chk_{it['id']}",
+            )
+            if checked != bool(it["done"]):
+                toggle_checklist_item(it["id"], checked)
+
+    with col_b:
+        st.subheader("Doctor Visit Follow-Up Brief")
+        checkins = get_checkins(user_id)
+        brief_lines = [
+            f"MEDIGUIDE AI — FOLLOW-UP BRIEF ({date.today().isoformat()})",
+            f"Account: {user_id} | Patient: {plan['patient_name'] or 'N/A'} | Clinic: {plan['clinic_name'] or 'N/A'}",
+            f"Target Follow-Up Date: {plan['follow_up_date']} | Goal: {plan['reminder_note']}",
+            "",
+            "1. LAB DATASET COMPARISON:",
+        ]
+        for r in analysis["lab_rows"]:
+            brief_lines.append(
+                f"   - {r['Marker']}: {r['Your Value']} ({r['Status']}, Ref: {r['Reference Range']})"
+            )
+        brief_lines.append("")
+        brief_lines.append("2. RECENT CHECK-IN TREND:")
+        for c in checkins[-5:]:
+            brief_lines.append(
+                f"   - {c['checkin_date']}: Severity {c['severity']}/5 | Plan Followed: {c['adherence']} | {c['note']}"
+            )
+        brief_lines.append("")
+        brief_lines.append("3. CHECKLIST STATUS:")
+        for it in get_checklist(user_id):
+            brief_lines.append(f"   - [{'x' if it['done'] else ' '}] {it['item']}")
+
+        brief_text = "\n".join(brief_lines)
+        st.text_area("Ready-to-Share Brief", value=brief_text, height=290)
+        st.download_button(
+            "Download Follow-Up Brief (.txt)",
+            data=brief_text,
+            file_name=f"{user_id}_followup_brief.txt",
+        )
+
+    with st.expander("Inspect Built-In Lab Reference Dataset"):
+        st.dataframe(load_reference_dataset(), use_container_width=True, hide_index=True)
