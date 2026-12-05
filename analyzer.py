@@ -168,16 +168,13 @@ def extract_text_from_upload(uploaded_file) -> str:
 
 def _extract_care_lines(text: str) -> list[str]:
     cues = []
-    patterns = [
-        r"(?i)\b(?:take|start|continue|use)\s+[^\.;\n]{4,90}",
-        r"(?i)\b(?:recheck|repeat|review|follow[- ]?up)\s+[^\.;\n]{3,80}",
-        r"(?i)\b(?:after|before)\s+(?:breakfast|lunch|dinner|meals)\b[^\.;\n]{0,50}",
-        r"(?i)\bempty\s+stomach\b[^\.;\n]{0,50}",
-        r"(?i)\bdo\s+not\s+stop\s+early\b[^\.;\n]{0,40}",
-    ]
-    for pat in patterns:
-        for m in re.findall(pat, text or ""):
-            cues.append(m.strip())
+    for raw_sent in re.split(r"[\n\.]+", text or ""):
+        s = raw_sent.strip()
+        if len(s) > 8 and re.search(
+            r"(?i)\b(take|start|continue|recheck|repeat|review|follow[- ]?up|eat|walk|avoid|do not stop)\b",
+            s,
+        ):
+            cues.append(s)
     return _dedupe_lines(cues)[:5]
 
 
@@ -322,18 +319,58 @@ def ask_report_question(
     fixed_q = normalize_typos((question or "").strip())
     fixed_note = normalize_typos((raw_text or "").strip())
     if not fixed_q:
-        return "Please type a question."
+        return "Please type a question." if language == "English" else "ದಯವಿಟ್ಟು ಪ್ರಶ್ನೆಯನ್ನು ಬರೆಯಿರಿ."
 
     doc_type = classify_doc(fixed_note, lab_rows)
+    q_low = fixed_q.lower()
+
+    alias_groups = {
+        "glucose": ("glucose", "sugar", "fbs", "hba1c"),
+        "tsh": ("tsh", "thyroid", "t3", "t4"),
+        "hemoglobin": ("hemoglobin", "hb", "haemoglobin"),
+        "b12": ("b12", "vitamin b12", "cobalamin"),
+        "vitamin d": ("vitamin d", "vit d", "25-oh"),
+    }
+
+    matched_rows = []
+    for r in (lab_rows or []):
+        m_low = r["Marker"].lower()
+        marker_hit = any(w in q_low for w in m_low.split() if len(w) > 2)
+        alias_hit = False
+        for _, terms in alias_groups.items():
+            if any(t in m_low for t in terms) and any(t in q_low for t in terms):
+                alias_hit = True
+                break
+        if marker_hit or alias_hit:
+            matched_rows.append(r)
+
+    if matched_rows:
+        lines = []
+        for r in matched_rows[:4]:
+            meaning = r["Kannada Meaning"] if language == "Kannada" else r["Plain Meaning"]
+            if language == "Kannada":
+                lines.append(
+                    f"- **{r['Marker']}**: **{r['Your Value']}** (ಸಾಮಾನ್ಯ ವ್ಯಾಪ್ತಿ: {r['Reference Range']} — *{r['Status']}*). {meaning}"
+                )
+            else:
+                lines.append(
+                    f"- **{r['Marker']}**: **{r['Your Value']}** (Reference: {r['Reference Range']} — *{r['Status']}*). {meaning}"
+                )
+        footer = (
+            "\n\nಈ ಮೌಲ್ಯಗಳು ನಿಮ್ಮ ವೈದ್ಯರ ಮರುಪರಿಶೀಲನೆಯಲ್ಲಿ ದೃಢಪಡಿಸಿಕೊಳ್ಳಲು ಉಪಯುಕ್ತ; ವೈದ್ಯಕೀಯ ನಿರ್ಧಾರಕ್ಕೆ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ."
+            if language == "Kannada"
+            else "\n\nConfirm exact targets and next steps with your doctor at your follow-up."
+        )
+        return "\n".join(lines) + footer
 
     if use_ai:
         client = _get_gemini_client()
         if client:
             payload = _build_focused_gemini_payload(fixed_note, lab_rows, extra_question=fixed_q)
             prompt = (
-                f"You are MediGuide AI helping someone understand their report or note in {language}.\n"
-                "Answer in plain, everyday, easy-to-understand sentences. Explain how it helps and how to follow if relevant. "
-                "If the text is study material, explain the concept simply without personal medical advice. "
+                f"You are MediGuide AI answering a patient's question in {language}.\n"
+                "Answer directly using the provided report lines and lab comparison in plain, everyday words. "
+                "If the user asks whether a value is high or low, state the exact value, reference range, and status clearly. "
                 "Never diagnose or prescribe.\n\n"
                 f"{payload}"
             )
@@ -344,21 +381,6 @@ def ask_report_question(
                     return txt
             except Exception:
                 pass
-
-    q_low = fixed_q.lower()
-    for r in (lab_rows or []):
-        m_low = r["Marker"].lower()
-        if any(word in q_low for word in m_low.split() if len(word) > 2):
-            meaning = r["Kannada Meaning"] if language == "Kannada" else r["Plain Meaning"]
-            if language == "Kannada":
-                return (
-                    f"**{r['Marker']} ({r['Your Value']})**: {meaning}\n"
-                    "ಸೂಚಿಸಿದ ಸಮಯದಂತೆ ಕ್ರಮ ಪಾಲಿಸಿ ಮತ್ತು ವೈದ್ಯರ ಮರುಪರಿಶೀಲನೆಯಲ್ಲಿ ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ."
-                )
-            return (
-                f"**{r['Marker']} ({r['Your Value']})**: {meaning}\n"
-                "Follow your care routine consistently and check target goals with your doctor at follow-up."
-            )
 
     care = _extract_care_lines(fixed_note)
     if care and doc_type != "study_material":
