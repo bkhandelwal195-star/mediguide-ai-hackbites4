@@ -132,14 +132,20 @@ with tab_main:
         run_clicked = st.button(t["analyze_btn"], type="primary", use_container_width=True)
 
     cache_key = f"{language}|{use_ai}|{note_text}"
-    if run_clicked or st.session_state.get("analysis_key") != cache_key:
+    if (
+        run_clicked
+        or "analysis_result" not in st.session_state
+        or st.session_state.get("analysis_key") != cache_key
+    ):
         st.session_state["analysis_result"] = analyze_medical_note(
             note_text, language=language, use_ai=use_ai
         )
         st.session_state["analysis_key"] = cache_key
         st.session_state.pop("active_followup_answer", None)
 
-    analysis = st.session_state["analysis_result"]
+    analysis = st.session_state.get("analysis_result") or analyze_medical_note(
+        note_text, language=language, use_ai=use_ai
+    )
 
     with col_right:
         st.caption(f"{analysis['mode']} • {analysis['doc_type']}")
