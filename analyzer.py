@@ -3,13 +3,11 @@ import os
 import re
 from PIL import Image
 from pypdf import PdfReader
-from privacy import redact_pii
 from reference_labs import compare_labs_against_dataset
+from privacy import redact_pii
 
 KANNADA_PHRASE_MAP = {
     "after breakfast": "ಬೆಳಗಿನ ಉಪಹಾರದ ನಂತರ",
-    "after lunch": "ಮಧ್ಯಾಹ್ನದ ಊಟದ ನಂತರ",
-    "after dinner": "ರಾತ್ರಿಯ ಊಟದ ನಂತರ",
     "empty stomach": "ಖಾಲಿ ಹೊಟ್ಟೆಯಲ್ಲಿ",
     "before breakfast": "ಬೆಳಗಿನ ಉಪಹಾರಕ್ಕೆ ಮೊದಲು",
     "daily": "ಪ್ರತಿದಿನ",
@@ -65,8 +63,20 @@ def extract_text_from_upload(uploaded_file) -> str:
     return ""
 
 
+def _unique_preserve_order(items: list[str]) -> list[str]:
+    seen = set()
+    out = []
+    for item in items:
+        key = item.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(item.strip())
+    return out
+
+
 def extract_time_cues(text: str) -> list[str]:
-    return re.findall(r"(?i)\b(?:in\s+)?\d+\s*(?:to\s*\d+\s*)?(?:day|days|week|weeks|month|months)\b", text)
+    raw = re.findall(r"(?i)\b(?:in\s+)?\d+\s*(?:to\s*\d+\s*)?(?:day|days|week|weeks|month|months)\b", text)
+    return _unique_preserve_order(raw)
 
 
 def extract_schedule_cues(text: str) -> list[str]:
@@ -79,20 +89,18 @@ def extract_schedule_cues(text: str) -> list[str]:
         r"(?i)\bdo\s+not\s+stop\s+early\b",
     ]
     for pat in patterns:
-        for m in re.findall(pat, text):
-            if m not in cues:
-                cues.append(m)
-    return cues
+        cues.extend(re.findall(pat, text))
+    return _unique_preserve_order(cues)
 
 
 def extract_action_items(text: str) -> list[str]:
     actions = []
     keywords = ("take", "start", "continue", "recheck", "repeat", "review", "follow", "eat", "walk", "avoid", "do not stop")
     for line in re.split(r"[.\n]+", text):
-        clean = line.strip()
-        if len(clean) > 8 and any(k in clean.lower() for k in keywords) and clean not in actions:
+        clean = re.sub(r"(?i)^plan\s*:\s*", "", line.strip())
+        if len(clean) > 8 and any(k in clean.lower() for k in keywords):
             actions.append(clean)
-    return actions[:6]
+    return _unique_preserve_order(actions)[:6]
 
 
 def _translate_cues_kannada(text: str) -> list[str]:
@@ -124,7 +132,7 @@ def analyze_medical_note(raw_text: str, language: str = "English") -> dict:
     kn_phrases = _translate_cues_kannada(raw_text)
 
     lab_summary_lines = [
-        f"- **{r['Marker']}**: {r['Your Value']} ({r['Status']}; normal {r['Reference Range']}). "
+        f"- **{r['Marker']}**: {r['Your Value']} (*{r['Status']}*; normal {r['Reference Range']}) — "
         f"{r['Kannada Meaning'] if language == 'Kannada' else r['Plain Meaning']}"
         for r in lab_rows
     ]
@@ -138,22 +146,26 @@ def analyze_medical_note(raw_text: str, language: str = "English") -> dict:
     if language == "Kannada":
         phrase_block = ("\n\n### ಮುಖ್ಯ ಪದಗಳ ಅರ್ಥ (Key Terms)\n" + "\n".join(f"- {p}" for p in kn_phrases)) if kn_phrases else ""
         fallback_summary = (
-            "### ಸರಳ ವಿವರಣೆ (Plain Summary)\n" + "\n".join(lab_summary_lines)
+            "### ಸರಳ ವಿವರಣೆ (Plain Summary)\n"
+            + "\n".join(lab_summary_lines)
             + phrase_block
-            + "\n\n### ಮುಂದೇನು ಮಾಡಬೇಕು (Key Next Steps)\n" + ("\n".join(f"- {a}" for a in actions) if actions else "- ವೈದ್ಯರ ಸೂಚನೆಗಳನ್ನು ನಿಯಮಿತವಾಗಿ ಪಾಲಿಸಿ.")
+            + "\n\n### ಮುಂದೇನು ಮಾಡಬೇಕು (Key Next Steps)\n"
+            + ("\n".join(f"- {a}" for a in actions) if actions else "- ವೈದ್ಯರ ಸೂಚನೆಗಳನ್ನು ನಿಯಮಿತವಾಗಿ ಪಾಲಿಸಿ.")
             + "\n\n*ಸೂಚನೆ: ಇದು ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯವಲ್ಲ. ಯಾವುದೇ ಬದಲಾವಣೆಗೆ ನಿಮ್ಮ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ.*"
         )
     else:
-        sched_block = ("\n\n### Detected Routine & Timing Cues\n" + "\n".join(f"- {s}" for s in schedule_cues)) if schedule_cues else ""
+        sched_block = ("\n\n### Routine & Timing Cues\n" + "\n".join(f"- **{s}**" for s in schedule_cues)) if schedule_cues else ""
         fallback_summary = (
-            "### Plain-Language Breakdown\n" + "\n".join(lab_summary_lines)
+            "### Plain-Language Breakdown\n"
+            + "\n".join(lab_summary_lines)
             + sched_block
-            + "\n\n### Why Consistency Matters & Action Steps\n" + ("\n".join(f"- {a}" for a in actions) if actions else "- Follow the prescribed routine until your review date.")
+            + "\n\n### Action Steps Before Follow-Up\n"
+            + ("\n".join(f"- {a}" for a in actions) if actions else "- Follow the prescribed routine until your review date.")
             + "\n\n*Note: Educational comprehension aid only—not a medical diagnosis.*"
         )
 
     prompt = (
-        f"You are MediGuide AI, a cautious patient-comprehension assistant. Respond in {language}.\n"
+        f"You are MediGuide AI, a cautious patient-comprehension assistant. Respond in {language} using clean, spaced bullet points.\n"
         "Explain the anonymized medical note simply, explain why completing the doctor's initial plan before the follow-up matters, "
         "and list 3 practical questions to ask the doctor. Do NOT diagnose or prescribe.\n\n"
         f"Anonymized Note:\n{redacted_text}\n\n"
@@ -175,81 +187,50 @@ def analyze_medical_note(raw_text: str, language: str = "English") -> dict:
 
 
 def answer_patient_question(question: str, raw_text: str, lab_rows: list[dict], language: str = "English") -> str:
-    """Direct single-answer generator for any question phrasing—never uses a chat thread."""
-    clean_q = question.strip()
-    if not clean_q:
-        return (
-            "ದಯವಿಟ್ಟು ನಿಮ್ಮ ವರದಿ ಅಥವಾ ಸೂಚನೆಗಳ ಕುರಿತು ಪ್ರಶ್ನೆಯನ್ನು ಬರೆಯಿರಿ."
-            if language == "Kannada"
-            else "Enter any question about your report, lab marker, timing cue, or follow-up plan to generate an answer."
-        )
-
     redacted_text, _ = redact_pii(raw_text)
     prompt = (
-        f"You are MediGuide AI answering a patient's question directly in {language}.\n"
-        "Answer clearly in one direct response using the provided anonymized report, lab comparison, and general health-literacy education. "
-        "Do not diagnose or prescribe. If something is missing from the report, state that plainly and suggest asking the doctor.\n\n"
+        f"You are MediGuide AI answering a patient's follow-up question in {language}.\n"
+        "Format your reply with clean short bullet points and clear headings (max 3 short sections) so it is easy to scan—never write a dense wall of text.\n"
+        "Answer ONLY using the provided anonymized report, lab comparison, and general health-literacy education. Never prescribe or diagnose.\n\n"
         f"Anonymized Report:\n{redacted_text}\n\n"
         f"Lab Dataset Comparison:\n{lab_rows}\n\n"
-        f"Question: {clean_q}"
+        f"Patient Question: {question}"
     )
     ai_reply = _call_gemini_text(prompt)
     if ai_reply:
         return ai_reply
 
-    q_low = clean_q.lower()
-    matched = [
-        r for r in lab_rows
-        if r["Marker"].lower() in q_low
-        or any(token and len(token) > 2 and token in q_low for token in r["Marker"].lower().split())
-    ]
+    q_low = question.lower()
+    matched = [r for r in lab_rows if r["Marker"].lower() in q_low]
     cues = extract_time_cues(raw_text)
     sched = extract_schedule_cues(raw_text)
     actions = extract_action_items(raw_text)
-    kn_matches = _translate_cues_kannada(raw_text)
 
-    parts = []
+    sections = []
+
     if matched:
-        for r in matched[:3]:
+        for r in matched:
             meaning = r["Kannada Meaning"] if language == "Kannada" else r["Plain Meaning"]
-            if language == "Kannada":
-                parts.append(
-                    f"**{r['Marker']}**: ನಿಮ್ಮ ಮೌಲ್ಯ **{r['Your Value']}** (ಸಾಮಾನ್ಯ ವ್ಯಾಪ್ತಿ: **{r['Reference Range']}** — *{r['Status']}*). {meaning}"
-                )
-            else:
-                parts.append(
-                    f"**{r['Marker']}**: Your value is **{r['Your Value']}** (reference range: **{r['Reference Range']}** — *{r['Status']}*). {meaning}"
-                )
-
-    if any(w in q_low for w in ("when", "follow", "days", "week", "month", "stop", "tablet", "medicine", "dose", "why", "how", "eat", "food", "morning", "stomach", "breakfast")):
-        cue_txt = ", ".join(cues) if cues else ("ವೈದ್ಯರು ಸೂಚಿಸಿದ ದಿನಾಂಕ" if language == "Kannada" else "the review timeline in your note")
-        sched_txt = f" ({', '.join(sched)})" if sched else ""
-        act_txt = "; ".join(actions[:3]) if actions else ("ಸೂಚಿಸಿದ ಕ್ರಮವನ್ನು ಪಾಲಿಸಿ" if language == "Kannada" else "follow the written plan in your note")
-        if language == "Kannada":
-            parts.append(
-                f"**ಸೂಚನೆ ಮತ್ತು ಅನುಸರಣೆ ಅವಧಿ:** ವರದಿಯಲ್ಲಿರುವ ಕ್ರಮ — **{act_txt}**{sched_txt}. ಮರುಪರಿಶೀಲನೆ ಅವಧಿ: **{cue_txt}**. ವೈದ್ಯರ ಸಲಹೆಯಿಲ್ಲದೆ ಮಧ್ಯದಲ್ಲಿ ನಿಲ್ಲಿಸಬೇಡಿ."
-            )
-        else:
-            parts.append(
-                f"**Instructions & Follow-Up Timing:** Your note specifies **{act_txt}**{sched_txt}, with a review window around **{cue_txt}**. "
-                "Starter plans usually need consistent follow-through until the scheduled review so your doctor can evaluate progress—check with your doctor before changing or stopping early."
+            sections.append(
+                f"#### 1. Your {r['Marker']} Result\n"
+                f"- **Measured Value:** `{r['Your Value']}` (Normal range: `{r['Reference Range']}`)\n"
+                f"- **Status:** **{r['Status']}**\n"
+                f"- **What It Means:** {meaning}"
             )
 
-    if language == "Kannada" and kn_matches and not parts:
-        parts.append("**ಸಂಬಂಧಿತ ಪದಗಳು:** " + " | ".join(kn_matches))
+    if any(w in q_low for w in ("when", "follow", "days", "stop", "tablet", "medicine", "why", "how", "eat", "food", "plan")) or not matched:
+        cue_txt = ", ".join(cues) if cues else "your scheduled review date"
+        sched_txt = ", ".join(sched) if sched else "as written in your care plan"
+        action_bullets = "\n".join(f"- {a}" for a in actions[:3]) if actions else "- Follow your doctor's prescribed routine daily."
+        step_num = "2" if matched else "1"
+        sections.append(
+            f"#### {step_num}. Care Plan & Why Finishing the Course Matters\n"
+            f"{action_bullets}\n"
+            f"- **Timing & Schedule:** `{sched_txt}` | **Review Window:** `{cue_txt}`\n"
+            f"- **Why Not Stop Early:** Starter supplements and medicines build levels gradually over the full review window so your doctor can measure real progress at your next test."
+        )
 
-    if not parts:
-        if language == "Kannada":
-            summary_acts = "; ".join(actions[:2]) if actions else "ನಿಮ್ಮ ವರದಿಯ ಸೂಚನೆಗಳನ್ನು ಗಮನಿಸಿ"
-            parts.append(
-                f"**ವರದಿ ಆಧಾರಿತ ಉತ್ತರ:** ನಿಮ್ಮ ಪ್ರಶ್ನೆ (*{clean_q}*) ಕುರಿತು ವರದಿಯಲ್ಲಿ ನೇರವಾಗಿ ಇರುವ ಅಂಶಗಳು: **{summary_acts}**. "
-                "ನಿಖರ ವೈದ್ಯಕೀಯ ನಿರ್ಧಾರಕ್ಕಾಗಿ ನಿಮ್ಮ ವೈದ್ಯರನ್ನು ಕೇಳಿ."
-            )
-        else:
-            summary_acts = "; ".join(actions[:2]) if actions else "review the extracted instructions and lab comparisons above"
-            parts.append(
-                f"**Direct Report Answer:** For your question (*\"{clean_q}\"*), the closest details in your report are: **{summary_acts}**. "
-                "Ask your doctor directly if you need clinical advice beyond what is written on the report."
-            )
-
-    return "\n\n".join(parts)
+    sections.append(
+        "> **Safety Reminder:** Confirm any dose changes or new symptoms directly with your doctor before stopping early."
+    )
+    return "\n\n".join(sections)
