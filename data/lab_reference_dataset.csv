@@ -1,21 +1,21 @@
 marker,aliases,unit,low,high,plain_meaning,kannada_meaning
-Hemoglobin,hb|haemoglobin|hemoglobin,g/dL,12.0,16.5,Carries oxygen in blood; low values often align with tiredness or weakness.,ರಕ್ತದಲ್ಲಿ ಆಮ್ಲಜನಕವನ್ನು ಸಾಗಿಸುತ್ತದೆ; ಕಡಿಮೆಯಾದರೆ ಆಯಾಸ ಮತ್ತು ದೌರ್ಬಲ್ಯ ಉಂಟಾಗಬಹುದು.
-WBC Count,wbc|total wbc|leukocytes,cells/cumm,4000,11000,White blood cells that help fight infection.,ಸೋಂಕಿನ ವಿರುದ್ಧ ಹೋರಾಡಲು ಸಹಾಯ ಮಾಡುವ ಬಿಳಿ ರಕ್ತಕಣಗಳು.
-Platelet Count,platelets|platelet count,lakh/cumm,1.5,4.5,Helps blood clot properly.,ರಕ್ತ ಹೆಪ್ಪುಗಟ್ಟಲು ಸಹಾಯ ಮಾಡುವ ಕಣಗಳು.
-HbA1c,hba1c|glycated hemoglobin,%,4.0,5.6,Shows average blood sugar over the past 2 to 3 months.,ಕಳೆದ 2-3 ತಿಂಗಳ ಸರಾಸರಿ ರಕ್ತದ ಸಕ್ಕರೆ ಮಟ್ಟವನ್ನು ತೋರಿಸುತ್ತದೆ.
-Fasting Blood Glucose,fbs|fasting blood glucose|fasting sugar,mg/dL,70,99,Blood sugar level after overnight fasting.,ರಾತ್ರಿ ಉಪವಾಸದ ನಂತರದ ರಕ್ತದ ಸಕ್ಕರೆ ಮಟ್ಟ.
-Postprandial Blood Sugar,ppbs|postprandial|pp sugar,mg/dL,70,140,Blood sugar level 2 hours after eating.,ಊಟವಾದ 2 ಗಂಟೆಗಳ ನಂತರದ ರಕ್ತದ ಸಕ್ಕರೆ ಮಟ್ಟ.
-TSH,tsh|thyroid stimulating hormone,mIU/L,0.4,4.0,Checks how actively the thyroid gland is working.,ಥೈರಾಯ್ಡ್ ಗ್ರಂಥಿಯ ಕಾರ್ಯವೈಖರಿಯನ್ನು ಪರಿಶೀಲಿಸುತ್ತದೆ.
-Free T3,free t3|ft3|t3,pg/mL,2.0,4.4,Active thyroid hormone influencing energy and metabolism.,ಶಕ್ತಿ ಮತ್ತು ಚಯಾಪಚಯದ ಮೇಲೆ ಪರಿಣಾಮ ಬೀರುವ ಥೈರಾಯ್ಡ್ ಹಾರ್ಮೋನ್.
-Free T4,free t4|ft4|t4,ng/dL,0.8,1.8,Main hormone produced by the thyroid gland.,ಥೈರಾಯ್ಡ್ ಗ್ರಂಥಿಯಿಂದ ಉತ್ಪತ್ತಿಯಾಗುವ ಮುಖ್ಯ ಹಾರ್ಮೋನ್.
-Total Cholesterol,cholesterol|total cholesterol,mg/dL,125,200,Overall cholesterol level in blood.,ರಕ್ತದಲ್ಲಿನ ಒಟ್ಟು ಕೊಲೆಸ್ಟ್ರಾಲ್ ಮಟ್ಟ.
-LDL Cholesterol,ldl|bad cholesterol,mg/dL,0,100,Low-density cholesterol monitored for heart health.,ಹೃದಯದ ಆರೋಗ್ಯಕ್ಕಾಗಿ ಗಮನಿಸುವ ಕೊಲೆಸ್ಟ್ರಾಲ್.
-HDL Cholesterol,hdl|good cholesterol,mg/dL,40,80,Protective cholesterol that helps clear excess lipids.,ಹೆಚ್ಚುವರಿ ಕೊಬ್ಬನ್ನು ಹೊರಹಾಕಲು ಸಹಾಯ ಮಾಡುವ ಒಳ್ಳೆಯ ಕೊಲೆಸ್ಟ್ರಾಲ್.
-Triglycerides,triglycerides|tg,mg/dL,0,150,Blood fat level influenced by diet and metabolism.,ಆಹಾರ ಮತ್ತು ಚಯಾಪಚಯಕ್ಕೆ ಸಂಬಂಧಿಸಿದ ರಕ್ತದ ಕೊಬ್ಬಿನ ಮಟ್ಟ.
-Serum Creatinine,creatinine|serum creatinine,mg/dL,0.6,1.3,Common marker used to check kidney filtration.,ಮೂತ್ರಪಿಂಡದ ಕಾರ್ಯವನ್ನು ಪರಿಶೀಲಿಸುವ ಸಾಮಾನ್ಯ ಪರೀಕ್ಷೆ.
-Blood Urea,urea|blood urea,mg/dL,15,40,Checks protein breakdown and kidney clearance.,ಮೂತ್ರಪಿಂಡದ ಶುದ್ಧೀಕರಣವನ್ನು ತೋರಿಸುವ ಸೂಚಕ.
-Uric Acid,uric acid,mg/dL,3.5,7.2,Waste product checked in joint pain or metabolic reviews.,ಕೀಲು ನೋವು ಅಥವಾ ಚಯಾಪಚಯ ಪರೀಕ್ಷೆಯಲ್ಲಿ ನೋಡುವ ಅಂಶ.
-SGOT (AST),sgot|ast,U/L,5,40,Liver enzyme checked for liver health.,ಯಕೃತ್ತಿನ ಆರೋಗ್ಯವನ್ನು ಪರಿಶೀಲಿಸುವ ಕಿಣ್ವ.
-SGPT (ALT),sgpt|alt,U/L,7,56,Liver enzyme used to monitor liver function.,ಯಕೃತ್ತಿನ ಕಾರ್ಯವನ್ನು ಗಮನಿಸುವ ಕಿಣ್ವ.
-Vitamin D,vitamin d|25-oh vitamin d|vit d,ng/mL,30,100,Supports bone strength, immunity, and energy levels.,ಮೂಳೆಗಳ ಬಲ ಮತ್ತು ಶಕ್ತಿಗೆ ಅಗತ್ಯವಾದ ವಿಟಮಿನ್.
-Vitamin B12,vitamin b12|vit b12|cobalamin,pg/mL,200,900,Supports nerve health, blood cells, and energy.,ನರಗಳ ಆರೋಗ್ಯ ಮತ್ತು ರಕ್ತಕಣಗಳಿಗೆ ಅಗತ್ಯವಾದ ವಿಟಮಿನ್.
+Hemoglobin,hb|haemoglobin|hemoglobin,g/dL,12.0,16.5,"Carries oxygen in blood; low values often align with tiredness or weakness.","ರಕ್ತದಲ್ಲಿ ಆಮ್ಲಜನಕವನ್ನು ಸಾಗಿಸುತ್ತದೆ; ಕಡಿಮೆಯಾದರೆ ಆಯಾಸ ಮತ್ತು ದೌರ್ಬಲ್ಯ ಉಂಟಾಗಬಹುದು."
+WBC Count,wbc|total wbc|leukocytes,cells/cumm,4000,11000,"White blood cells that help fight infection.","ಸೋಂಕಿನ ವಿರುದ್ಧ ಹೋರಾಡಲು ಸಹಾಯ ಮಾಡುವ ಬಿಳಿ ರಕ್ತಕಣಗಳು."
+Platelet Count,platelets|platelet count,lakh/cumm,1.5,4.5,"Helps blood clot properly.","ರಕ್ತ ಹೆಪ್ಪುಗಟ್ಟಲು ಸಹಾಯ ಮಾಡುವ ಕಣಗಳು."
+HbA1c,hba1c|glycated hemoglobin,%,4.0,5.6,"Shows average blood sugar over the past 2 to 3 months.","ಕಳೆದ 2-3 ತಿಂಗಳ ಸರಾಸರಿ ರಕ್ತದ ಸಕ್ಕರೆ ಮಟ್ಟವನ್ನು ತೋರಿಸುತ್ತದೆ."
+Fasting Blood Glucose,fbs|fasting blood glucose|fasting sugar,mg/dL,70,99,"Blood sugar level after overnight fasting.","ರಾತ್ರಿ ಉಪವಾಸದ ನಂತರದ ರಕ್ತದ ಸಕ್ಕರೆ ಮಟ್ಟ."
+Postprandial Blood Sugar,ppbs|postprandial|pp sugar,mg/dL,70,140,"Blood sugar level 2 hours after eating.","ಊಟವಾದ 2 ಗಂಟೆಗಳ ನಂತರದ ರಕ್ತದ ಸಕ್ಕರೆ ಮಟ್ಟ."
+TSH,tsh|thyroid stimulating hormone,mIU/L,0.4,4.0,"Checks how actively the thyroid gland is working.","ಥೈರಾಯ್ಡ್ ಗ್ರಂಥಿಯ ಕಾರ್ಯವೈಖರಿಯನ್ನು ಪರಿಶೀಲಿಸುತ್ತದೆ."
+Free T3,free t3|ft3|t3,pg/mL,2.0,4.4,"Active thyroid hormone influencing energy and metabolism.","ಶಕ್ತಿ ಮತ್ತು ಚಯಾಪಚಯದ ಮೇಲೆ ಪರಿಣಾಮ ಬೀರುವ ಥೈರಾಯ್ಡ್ ಹಾರ್ಮೋನ್."
+Free T4,free t4|ft4|t4,ng/dL,0.8,1.8,"Main hormone produced by the thyroid gland.","ಥೈರಾಯ್ಡ್ ಗ್ರಂಥಿಯಿಂದ ಉತ್ಪತ್ತಿಯಾಗುವ ಮುಖ್ಯ ಹಾರ್ಮೋನ್."
+Total Cholesterol,cholesterol|total cholesterol,mg/dL,125,200,"Overall cholesterol level in blood.","ರಕ್ತದಲ್ಲಿನ ಒಟ್ಟು ಕೊಲೆಸ್ಟ್ರಾಲ್ ಮಟ್ಟ."
+LDL Cholesterol,ldl|bad cholesterol,mg/dL,0,100,"Low-density cholesterol monitored for heart health.","ಹೃದಯದ ಆರೋಗ್ಯಕ್ಕಾಗಿ ಗಮನಿಸುವ ಕೊಲೆಸ್ಟ್ರಾಲ್."
+HDL Cholesterol,hdl|good cholesterol,mg/dL,40,80,"Protective cholesterol that helps clear excess lipids.","ಹೆಚ್ಚುವರಿ ಕೊಬ್ಬನ್ನು ಹೊರಹಾಕಲು ಸಹಾಯ ಮಾಡುವ ಒಳ್ಳೆಯ ಕೊಲೆಸ್ಟ್ರಾಲ್."
+Triglycerides,triglycerides|tg,mg/dL,0,150,"Blood fat level influenced by diet and metabolism.","ಆಹಾರ ಮತ್ತು ಚಯಾಪಚಯಕ್ಕೆ ಸಂಬಂಧಿಸಿದ ರಕ್ತದ ಕೊಬ್ಬಿನ ಮಟ್ಟ."
+Serum Creatinine,creatinine|serum creatinine,mg/dL,0.6,1.3,"Common marker used to check kidney filtration.","ಮೂತ್ರಪಿಂಡದ ಕಾರ್ಯವನ್ನು ಪರಿಶೀಲಿಸುವ ಸಾಮಾನ್ಯ ಪರೀಕ್ಷೆ."
+Blood Urea,urea|blood urea,mg/dL,15,40,"Checks protein breakdown and kidney clearance.","ಮೂತ್ರಪಿಂಡದ ಶುದ್ಧೀಕರಣವನ್ನು ತೋರಿಸುವ ಸೂಚಕ."
+Uric Acid,uric acid,mg/dL,3.5,7.2,"Waste product checked in joint pain or metabolic reviews.","ಕೀಲು ನೋವು ಅಥವಾ ಚಯಾಪಚಯ ಪರೀಕ್ಷೆಯಲ್ಲಿ ನೋಡುವ ಅಂಶ."
+SGOT (AST),sgot|ast,U/L,5,40,"Liver enzyme checked for liver health.","ಯಕೃತ್ತಿನ ಆರೋಗ್ಯವನ್ನು ಪರಿಶೀಲಿಸುವ ಕಿಣ್ವ."
+SGPT (ALT),sgpt|alt,U/L,7,56,"Liver enzyme used to monitor liver function.","ಯಕೃತ್ತಿನ ಕಾರ್ಯವನ್ನು ಗಮನಿಸುವ ಕಿಣ್ವ."
+Vitamin D,vitamin d|25-oh vitamin d|vit d,ng/mL,30,100,"Supports bone strength, immunity, and energy levels.","ಮೂಳೆಗಳ ಬಲ ಮತ್ತು ಶಕ್ತಿಗೆ ಅಗತ್ಯವಾದ ವಿಟಮಿನ್."
+Vitamin B12,vitamin b12|vit b12|cobalamin,pg/mL,200,900,"Supports nerve health, blood cells, and energy.","ನರಗಳ ಆರೋಗ್ಯ ಮತ್ತು ರಕ್ತಕಣಗಳಿಗೆ ಅಗತ್ಯವಾದ ವಿಟಮಿನ್."
