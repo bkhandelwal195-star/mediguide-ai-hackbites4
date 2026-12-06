@@ -1,6 +1,8 @@
 import io
 import os
 import re
+from PIL import Image, ImageOps
+from pypdf import PdfReader
 from privacy import assess_document_relevance, redact_pii
 
 TYPO_FIXES = {
@@ -109,7 +111,6 @@ def _get_gemini_client():
 
 def _read_pdf_text(raw_bytes: bytes) -> str:
     try:
-        from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(raw_bytes))
         pages = []
         for idx, page in enumerate(reader.pages[:20]):
@@ -123,7 +124,6 @@ def _read_pdf_text(raw_bytes: bytes) -> str:
 
 def _prepare_pil_image(raw_bytes: bytes):
     try:
-        from PIL import Image, ImageOps
         img = Image.open(io.BytesIO(raw_bytes))
         img = ImageOps.exif_transpose(img).convert("RGB")
         img.thumbnail((1600, 1600))
@@ -171,29 +171,29 @@ def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
                     return ocr_txt[:15000], "Extracted text from scanned PDF using Vision OCR."
             except Exception:
                 pass
-        return "", "Could not extract text from this PDF (it may be scanned without API key, encrypted, or corrupted)."
+        return "", "Could not extract text from PDF (add GEMINI_API_KEY in Secrets for scanned PDFs or paste text below)."
 
-    if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+    if low.endswith((".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif")):
         client = _get_gemini_client()
         if not client:
-            return "", "Image received. Set GEMINI_API_KEY to read images automatically, or type details in chat."
+            return "", "GEMINI_API_KEY not found—type or paste report/medicine details below so values can be read."
         img = _prepare_pil_image(raw_bytes)
         if img is None:
-            return "", "Could not decode image file. Try uploading a standard PNG or JPG."
+            return "", "Could not decode image format—type or paste report/medicine details below."
         try:
             resp = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=[
-                    "Extract visible medical report numbers, medicine names, and instructions accurately without guessing.",
+                    "Extract all visible text, lab test names, numbers, units, and medicine names/instructions accurately without guessing.",
                     img,
                 ],
             )
             txt = (resp.text or "").strip()
-            return txt, "Read text from image." if txt else "No readable text found in image."
+            return txt, "Read text from image." if txt else "No readable text detected in image—type or paste details below."
         except Exception:
-            return "", "Image reading encountered a temporary error. Please type key details in chat."
+            return "", "Image OCR temporarily unavailable—type or paste report/medicine details below."
 
-    return "", "Unsupported file type. Please upload .txt, .pdf, .png, .jpg, .jpeg, or .webp."
+    return "", "Unsupported file type. Upload .txt, .pdf, .png, .jpg, .jpeg, or .webp."
 
 
 def extract_lab_rows(text: str) -> list[dict]:
@@ -277,7 +277,11 @@ def build_triage_and_questions(lab_rows: list[dict], language: str = "English") 
 
 
 def extract_routine_items(text: str, language: str = "English") -> list[dict]:
-    lines = [ln.strip(" -•\t") for ln in (text or "").splitlines() if len(ln.strip()) > 5]
+    lines = [
+        ln.strip(" -•\t")
+        for ln in (text or "").splitlines()
+        if len(ln.strip()) > 5 and not ln.strip().lower().startswith("uploaded image/file:")
+    ]
     cues = [
         ln for ln in lines
         if re.search(r"(?i)\b(take|tablet|tab|capsule|syrup|morning|evening|night|after food|before food|follow|recheck|walk|water|diet)\b", ln)
@@ -288,6 +292,33 @@ def extract_routine_items(text: str, language: str = "English") -> list[dict]:
             "ಮುಂದಿನ ವೈದ್ಯರ ಮರುಪರಿಶೀಲನಾ ದಿನಾಂಕವನ್ನು ಗಮನಿಸಿ" if language == "Kannada" else "Note your follow-up review date and questions",
         ]
     return [{"task": c[:140], "done": False} for c in cues[:5]]
+
+
+def translate_text_for_display(text: str, target_language: str, use_ai: bool = True) -> str:
+    if not text or not use_ai:
+        return text
+    has_kannada = bool(re.search(r"[\u0c80-\u0cff]", text))
+    if target_language == "Kannada" and has_kannada:
+        return text
+    if target_language == "English" and not has_kannada:
+        return text
+
+    client = _get_gemini_client()
+    if not client:
+        return text
+    try:
+        resp = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=(
+                f"Translate or rewrite the following health summary/checklist clearly into {target_language}. "
+                "Keep all numbers, units, and markdown formatting intact. Never diagnose or prescribe.\n\n"
+                f"{text[:3000]}"
+            ),
+        )
+        out = (resp.text or "").strip()
+        return out if out else text
+    except Exception:
+        return text
 
 
 def analyze_health_input(raw_text: str, language: str = "English", use_ai: bool = True) -> dict:
@@ -345,8 +376,13 @@ def analyze_health_input(raw_text: str, language: str = "English", use_ai: bool 
     if use_ai:
         client = _get_gemini_client()
         if client:
+            lang_rule = (
+                "Write the ENTIRE response strictly in Kannada script (ಕನ್ನಡ), except standard lab marker names/units if needed."
+                if language == "Kannada"
+                else "Write the ENTIRE response strictly in clear, simple English."
+            )
             prompt = (
-                f"You are MediGuide AI, an educational health-literacy assistant. Respond in {language}.\n"
+                f"You are MediGuide AI, an educational health-literacy assistant. {lang_rule}\n"
                 "Explain the redacted health text and lab findings in simple, calm everyday words. "
                 "Never diagnose disease or prescribe medication doses.\n\n"
                 f"Redacted Text:\n{redacted_text[:2500]}\n\n"
@@ -423,12 +459,17 @@ def answer_in_thread(
     if use_ai:
         client = _get_gemini_client()
         if client:
+            lang_rule = (
+                "Respond strictly in Kannada (ಕನ್ನಡ)."
+                if language == "Kannada"
+                else "Respond strictly in English."
+            )
             history_snippet = "\n".join(
                 f"{m.get('role', 'user').upper()}: {m.get('content', '')[:300]}"
                 for m in (chat_history or [])[-6:]
             )
             prompt = (
-                f"You are MediGuide AI inside a patient's personal health chat thread. Respond in {language}.\n"
+                f"You are MediGuide AI inside a patient's personal health chat thread. {lang_rule}\n"
                 "If the user shared a medicine label/photo or asked about a medicine's use or timing, explain its general purpose "
                 "and any visible timing cues simply, and advise confirming exact dosing/timing with a doctor or pharmacist. "
                 "Never diagnose or prescribe.\n\n"
