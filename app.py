@@ -21,7 +21,7 @@ from db import (
     update_vault_routine,
 )
 
-st.set_page_config(page_title="MediGuide AI — Health Workspace & Profile", layout="wide")
+st.set_page_config(page_title="MediGuide AI", layout="wide")
 init_db()
 
 if "self_check_issues" not in st.session_state:
@@ -36,10 +36,71 @@ if "upload_counter" not in st.session_state:
     st.session_state["upload_counter"] = 0
 
 
-def _go_new_check():
+def _inject_visual_styles():
+    st.markdown(
+        """
+        <style>
+        .mg-hero {
+            background: linear-gradient(135deg, #0f4c5c 0%, #1b7f79 100%);
+            color: #ffffff;
+            padding: 18px 20px;
+            border-radius: 18px;
+            margin-bottom: 14px;
+        }
+        .mg-hero h2 {
+            margin: 0 0 4px 0;
+            color: #ffffff;
+            font-size: 1.45rem;
+        }
+        .mg-hero p {
+            margin: 0;
+            color: #e6f7f5;
+            font-size: 0.92rem;
+        }
+        .mg-card {
+            border: 1px solid rgba(27, 127, 121, 0.25);
+            background: rgba(27, 127, 121, 0.05);
+            border-radius: 16px;
+            padding: 12px 14px;
+            margin-bottom: 8px;
+            min-height: 104px;
+        }
+        .mg-card-title {
+            font-weight: 700;
+            font-size: 0.98rem;
+            margin-bottom: 4px;
+        }
+        .mg-card-desc {
+            font-size: 0.84rem;
+            opacity: 0.88;
+            line-height: 1.35;
+        }
+        /* Make the top-right profile button circular */
+        div[data-testid="stHorizontalBlock"] > div:nth-child(3) button {
+            border-radius: 999px !important;
+            width: 48px !important;
+            height: 48px !important;
+            padding: 0 !important;
+            font-size: 1.25rem !important;
+            line-height: 1 !important;
+            margin-left: auto !important;
+            display: block !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _go_new_check(preset_notes: str | None = None, preset_title: str | None = None):
     st.session_state["page"] = "new"
     st.session_state["active_record_id"] = None
     st.session_state["upload_counter"] += 1
+    u_key = st.session_state["upload_counter"]
+    if preset_notes is not None:
+        st.session_state[f"new_notes_{u_key}"] = preset_notes
+    if preset_title is not None:
+        st.session_state[f"new_title_{u_key}"] = preset_title
 
 
 def _go_profile(record_id: int | None = None):
@@ -49,8 +110,16 @@ def _go_profile(record_id: int | None = None):
 
 
 def _render_login_screen():
-    st.title("MediGuide AI")
-    st.caption("Private Health Vault & Care Chat • Educational Aid Only (Not a Medical Diagnosis)")
+    _inject_visual_styles()
+    st.markdown(
+        """
+        <div class="mg-hero">
+            <h2>🩺 MediGuide AI</h2>
+            <p>Simple health report & medicine helper • Auto-saves to your personal vault</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if st.session_state.get("self_check_issues"):
         st.warning("Self-check notice: " + " | ".join(st.session_state["self_check_issues"]))
@@ -58,7 +127,7 @@ def _render_login_screen():
     col_g, col_e = st.columns(2)
 
     with col_g:
-        st.subheader("Continue with Google")
+        st.subheader("Quick Google Sign-In")
         g_email = st.text_input("Google Account Email", placeholder="you@gmail.com", key="g_email")
         g_name = st.text_input("Display Name (optional)", placeholder="Your Name", key="g_name")
         if st.button("Continue with Google", type="primary", use_container_width=True):
@@ -77,11 +146,11 @@ def _render_login_screen():
                 st.error(str(exc))
 
     with col_e:
-        st.subheader("Sign In / Sign Up with Email & PIN")
+        st.subheader("Email & PIN Vault")
         e_email = st.text_input("Email Address", placeholder="member@example.com", key="e_email")
         e_name = st.text_input("Full Name", placeholder="Your Name", key="e_name")
         e_pin = st.text_input("4+ Digit Vault PIN", type="password", placeholder="e.g. 4829", key="e_pin")
-        if st.button("Enter Private Workspace", use_container_width=True):
+        if st.button("Open Private Vault", use_container_width=True):
             try:
                 user = create_or_login_user(
                     email=e_email,
@@ -101,27 +170,20 @@ if not st.session_state["user"]:
     _render_login_screen()
     st.stop()
 
+_inject_visual_styles()
 user = st.session_state["user"]
 user_id = user["user_id"]
 
-nav1, nav2, nav3, nav4 = st.columns([2, 2, 1.5, 1.5])
-with nav1:
-    if st.button(
-        "➕ New Health Check" if st.session_state["page"] != "new" else "➕ New Health Check (Active)",
-        use_container_width=True,
-        type="primary" if st.session_state["page"] == "new" else "secondary",
-    ):
-        _go_new_check()
-        st.rerun()
-with nav2:
-    if st.button(
-        "👤 My Profile & Saved Vault" if st.session_state["page"] != "profile" else "👤 My Profile (Active)",
-        use_container_width=True,
-        type="primary" if st.session_state["page"] == "profile" else "secondary",
-    ):
-        _go_profile()
-        st.rerun()
-with nav3:
+# Top Bar: Left = New Check / Back, Center = Language pill, Right = Circular Profile Button
+top_l, top_m, top_r = st.columns([3, 2, 1])
+with top_l:
+    if st.session_state["page"] == "profile":
+        if st.button("← Back to Health Check", type="primary", use_container_width=True):
+            _go_new_check()
+            st.rerun()
+    else:
+        st.markdown("**🩺 MediGuide AI** • *Educational Aid Only*")
+with top_m:
     language = st.selectbox(
         "Language",
         ["English", "Kannada"],
@@ -133,15 +195,13 @@ with nav3:
         update_user_language(user_id, language)
         st.session_state["user"]["preferred_lang"] = language
         st.rerun()
-with nav4:
-    if st.button("Sign Out", use_container_width=True):
-        st.session_state["user"] = None
-        st.session_state["page"] = "new"
-        st.session_state["active_record_id"] = None
+with top_r:
+    profile_help = "My Profile & Saved Vault" if st.session_state["page"] != "profile" else "Profile Active"
+    if st.button("👤", key="circle_profile_btn", help=profile_help):
+        _go_profile()
         st.rerun()
 
-use_ai = st.toggle("Use Gemini AI (with local fallback)", value=True)
-st.caption("Educational comprehension & doctor-visit preparation aid only — not a medical diagnosis or prescription.")
+use_ai = st.toggle("Gemini AI Assistant (auto local fallback)", value=True)
 
 
 def _render_record_detail(record: dict):
@@ -275,8 +335,15 @@ def _render_record_detail(record: dict):
 
 
 if st.session_state["page"] == "profile":
-    st.title("My Profile & Saved Health Vault")
-    st.markdown(f"**Name:** {user['display_name']}  |  **Account:** `{user['email']}`  |  **Sign-In:** `{user['auth_provider']}`")
+    st.markdown(
+        f"""
+        <div class="mg-hero">
+            <h2>👤 {user['display_name']} — Saved Health Vault</h2>
+            <p>{user['email']} • Sign-in: {user['auth_provider']} • Tap any saved item below to view trends, checklist & chat</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     with st.expander("Vault Backup / Restore (.json)"):
         st.download_button(
@@ -296,7 +363,7 @@ if st.session_state["page"] == "profile":
 
     trends = get_user_lab_trends(user_id)
     if trends:
-        st.markdown("### Saved Lab Trend History")
+        st.markdown("### 📈 Lab Trend History")
         st.dataframe(
             [
                 {
@@ -311,16 +378,16 @@ if st.session_state["page"] == "profile":
         )
 
     st.divider()
-    st.markdown("### All Saved Searches, Reports & Chats")
+    st.markdown("### 🗂️ Saved Checks & Chats")
     records = list_user_vault_records(user_id)
     if not records:
-        st.info("No records saved yet. Run a search or upload on **New Health Check**—it saves here automatically.")
+        st.info("No saved checks yet. Tap **← Back to Health Check** to upload a file or enter notes.")
     else:
         for item in records:
             badge = "🩺" if item["is_medical"] else "📄"
             is_selected = st.session_state.get("active_record_id") == item["id"]
             if st.button(
-                f"{badge} {item['title']}  •  {item['created_at']}" + ("  [Viewing]" if is_selected else ""),
+                f"{badge} {item['title']}  •  {item['created_at']}" + ("  [Open]" if is_selected else ""),
                 key=f"prof_rec_{item['id']}",
                 use_container_width=True,
             ):
@@ -334,41 +401,52 @@ if st.session_state["page"] == "profile":
                 st.divider()
                 _render_record_detail(loaded)
 
+    st.divider()
+    if st.button("Sign Out", use_container_width=True):
+        st.session_state["user"] = None
+        st.session_state["page"] = "new"
+        st.session_state["active_record_id"] = None
+        st.rerun()
+
 else:
-    st.title("MediGuide AI — New Health Check & Search")
-    st.info(
-        "Every analysis or search you run is **automatically saved to My Profile**. "
-        "Whenever you want past reports, trends, or chats, open **My Profile & Saved Vault**."
+    st.markdown(
+        """
+        <div class="mg-hero">
+            <h2>Upload Report or Describe Symptoms / Medicines</h2>
+            <p>Every check auto-saves to your Profile Vault (tap the circular 👤 button above anytime)</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
     u_key = st.session_state["upload_counter"]
     uploaded = st.file_uploader(
-        "Upload PDF, image, or TXT file",
+        "📎 Upload lab report, prescription, medicine photo, PDF, or TXT",
         type=["pdf", "png", "jpg", "jpeg", "webp", "heic", "heif", "txt"],
         key=f"new_up_{u_key}",
     )
     if uploaded is not None:
         size_kb = max(1, round(len(uploaded.getvalue()) / 1024))
-        st.success(f"Selected file: **{uploaded.name}** ({size_kb} KB)")
+        st.success(f"Selected: **{uploaded.name}** ({size_kb} KB)")
         if uploaded.type and uploaded.type.startswith("image/"):
             try:
-                st.image(uploaded, caption="Uploaded preview", width=260)
+                st.image(uploaded, caption="Uploaded preview", width=240)
             except Exception:
                 pass
 
     doc_title = st.text_input(
-        "Record / Search Title (optional)",
-        placeholder="e.g., Fasting Sugar & Thyroid Check",
+        "Title (optional)",
+        placeholder="e.g., Sugar & Thyroid Report",
         key=f"new_title_{u_key}",
     )
     notes_input = st.text_area(
-        "Type or paste lab values, medicine schedule, or health question",
-        height=130,
-        placeholder="e.g., Fasting Blood Glucose 124 mg/dL, TSH 5.4 mIU/L, take tablet after breakfast...",
+        "Description / Lab Values / Medicine Timing",
+        height=115,
+        placeholder="Type or paste values or questions, e.g., Fasting Blood Glucose 124 mg/dL, TSH 5.4 mIU/L, take tablet after food...",
         key=f"new_notes_{u_key}",
     )
 
-    if st.button("Analyze & Auto-Save to Profile", type="primary"):
+    if st.button("Analyze & Save to Profile", type="primary", use_container_width=True):
         extracted_txt = ""
         extract_note = ""
         if uploaded is not None:
@@ -384,13 +462,13 @@ else:
             st.error(
                 "ದಯವಿಟ್ಟು ವರದಿ/ಪ್ರಶ್ನೆ ಬರೆಯಿರಿ ಅಥವಾ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ."
                 if language == "Kannada"
-                else "Please upload a file or type/paste health notes or a question first."
+                else "Please upload a file or type a description first."
             )
         else:
             analysis = analyze_health_input(combined_raw, language=language, use_ai=use_ai)
             if extract_note:
                 analysis["summary_text"] = f"{analysis['summary_text']}\n\n*{extract_note}*"
-            chosen_title = doc_title.strip() or (uploaded.name if uploaded else notes_input.strip()[:45] or "Health Search")
+            chosen_title = doc_title.strip() or (uploaded.name if uploaded else notes_input.strip()[:45] or "Health Check")
             new_rec_id, is_new = save_vault_record(
                 user_id=user_id,
                 title=chosen_title,
@@ -418,8 +496,78 @@ else:
                     content=analysis["summary_text"],
                     attachment_name=uploaded.name if uploaded and not notes_input.strip() else "",
                 )
-            st.success("Saved to **My Profile & Saved Vault**.")
+            st.success("Saved to your **Profile Vault**.")
             st.markdown(analysis["summary_text"])
-            if st.button("Open Full Record & Chat in My Profile"):
+            if st.button("Open Full Report & Follow-Up Chat", use_container_width=True):
                 _go_profile(new_rec_id)
                 st.rerun()
+
+    st.markdown("### ⚡ Quick Feature Cards (Tap to Load & Test)")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown(
+            """
+            <div class="mg-card">
+                <div class="mg-card-title">🧪 Lab Range & Triage</div>
+                <div class="mg-card-desc">Checks blood sugar, HbA1c, TSH, hemoglobin & vitamin D ranges with doctor questions.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Load Lab Sample", key="card_lab", use_container_width=True):
+            _go_new_check(
+                preset_title="Fasting Sugar & Thyroid Check",
+                preset_notes="Fasting Blood Glucose 124 mg/dL, HbA1c 6.2%, TSH 5.4 mIU/L, Hemoglobin 13.5 g/dL",
+            )
+            st.rerun()
+
+        st.markdown(
+            """
+            <div class="mg-card">
+                <div class="mg-card-title">🌐 Kannada / English Switch</div>
+                <div class="mg-card-desc">Switches explanations, triage notes & checklists between English and Kannada.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Switch to Kannada Demo", key="card_kn", use_container_width=True):
+            update_user_language(user_id, "Kannada")
+            st.session_state["user"]["preferred_lang"] = "Kannada"
+            _go_new_check(
+                preset_title="ಕನ್ನಡ ವರದಿ ಪರಿಶೀಲನೆ (Kannada Check)",
+                preset_notes="Fasting Blood Glucose 118 mg/dL, take tablet after breakfast, morning walk 30 min",
+            )
+            st.rerun()
+
+    with c2:
+        st.markdown(
+            """
+            <div class="mg-card">
+                <div class="mg-card-title">💊 Medicine & Care Checklist</div>
+                <div class="mg-card-desc">Turns medicine timing & care notes into an interactive checklist you can tick off.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Load Medicine Sample", key="card_med", use_container_width=True):
+            _go_new_check(
+                preset_title="Daily Medicine & Routine",
+                preset_notes="Take tablet after breakfast and night dinner, drink water, recheck sugar after 2 weeks",
+            )
+            st.rerun()
+
+        st.markdown(
+            """
+            <div class="mg-card">
+                <div class="mg-card-title">🛡️ Privacy & Non-Medical Filter</div>
+                <div class="mg-card-desc">Masks personal phone/name details and flags non-medical files before analysis.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Test Non-Medical Filter", key="card_filter", use_container_width=True):
+            _go_new_check(
+                preset_title="Shop Bill / Invoice Filter Check",
+                preset_notes="Tax Invoice GSTIN 29ABCDE1234F1Z5 Purchase Order Total Amount Rs 4200",
+            )
+            st.rerun()
