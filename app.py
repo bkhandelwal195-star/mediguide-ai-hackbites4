@@ -29,6 +29,8 @@ if "user" not in st.session_state:
     st.session_state["user"] = None
 if "active_record_id" not in st.session_state:
     st.session_state["active_record_id"] = None
+if "upload_counter" not in st.session_state:
+    st.session_state["upload_counter"] = 0
 
 
 def _render_login_screen():
@@ -104,6 +106,7 @@ with st.sidebar:
 
     if st.button("+ New Upload / Health Check", use_container_width=True):
         st.session_state["active_record_id"] = None
+        st.session_state["upload_counter"] += 1
         st.rerun()
 
     st.divider()
@@ -167,24 +170,44 @@ if not active_record:
         "Or upload a genuine medical PDF, photo, or text file below."
     )
 
+    uploader_key = f"main_uploader_{st.session_state['upload_counter']}"
     uploaded = st.file_uploader(
         "Upload PDF, image, or TXT file",
-        type=["pdf", "png", "jpg", "jpeg", "webp", "txt"],
+        type=["pdf", "png", "jpg", "jpeg", "webp", "heic", "heif", "txt"],
+        key=uploader_key,
     )
+
+    if uploaded is not None:
+        size_kb = max(1, round(len(uploaded.getvalue()) / 1024))
+        st.success(f"Selected file: **{uploaded.name}** ({size_kb} KB)")
+        if uploaded.type and uploaded.type.startswith("image/"):
+            try:
+                st.image(uploaded, caption="Uploaded preview", width=260)
+            except Exception:
+                pass
+
     doc_title = st.text_input(
         "Record Title (optional)",
         placeholder="e.g., Dec Blood Test or Morning Prescription",
+        key=f"doc_title_{st.session_state['upload_counter']}",
     )
     notes_input = st.text_area(
         "Or paste / type report text or medicine notes here",
         height=130,
         placeholder="Type report values, symptoms, or medicine schedule here...",
+        key=f"notes_input_{st.session_state['upload_counter']}",
     )
 
     if st.button("Analyze & Save to My Vault", type="primary"):
-        extracted_txt, extract_note = extract_text_from_upload(uploaded) if uploaded else ("", "")
-        if uploaded and extract_note:
-            st.caption(extract_note)
+        extracted_txt = ""
+        extract_note = ""
+        if uploaded is not None:
+            extracted_txt, extract_note = extract_text_from_upload(uploaded)
+            if not extracted_txt.strip():
+                extracted_txt = (
+                    f"Uploaded image/file: {uploaded.name}. "
+                    "Please review this attached medical or medicine file and ask follow-up questions in chat."
+                )
 
         combined_raw = "\n".join(x for x in [notes_input.strip(), extracted_txt.strip()] if x).strip()
         if not combined_raw:
@@ -195,6 +218,8 @@ if not active_record:
             )
         else:
             analysis = analyze_health_input(combined_raw, language=language, use_ai=use_ai)
+            if extract_note:
+                analysis["summary_text"] = f"{analysis['summary_text']}\n\n*{extract_note}*"
             chosen_title = doc_title.strip() or (uploaded.name if uploaded else "Health Note")
             new_rec_id, is_new = save_vault_record(
                 user_id=user_id,
@@ -216,6 +241,7 @@ if not active_record:
                     attachment_name=uploaded.name if uploaded else "",
                 )
             st.session_state["active_record_id"] = new_rec_id
+            st.session_state["upload_counter"] += 1
             st.rerun()
 
 else:
@@ -308,7 +334,7 @@ else:
         chat_prompt = st.chat_input(
             "Ask a doubt (even with typos) or attach a medicine strip/report photo...",
             accept_file=True,
-            file_type=["png", "jpg", "jpeg", "webp", "pdf", "txt"],
+            file_type=["png", "jpg", "jpeg", "webp", "heic", "heif", "pdf", "txt"],
         )
         if chat_prompt:
             user_msg_text = (getattr(chat_prompt, "text", "") or "").strip()
@@ -319,7 +345,7 @@ else:
     except TypeError:
         attached = st.file_uploader(
             "Optional: attach medicine strip or report photo",
-            type=["png", "jpg", "jpeg", "webp", "pdf", "txt"],
+            type=["png", "jpg", "jpeg", "webp", "heic", "heif", "pdf", "txt"],
             key=f"chat_att_{active_record['id']}",
         )
         user_msg_text = (st.chat_input("Ask a doubt (even with typos)...") or "").strip()
