@@ -29,7 +29,7 @@ if "self_check_issues" not in st.session_state:
 if "user" not in st.session_state:
     st.session_state["user"] = None
 if "page" not in st.session_state:
-    st.session_state["page"] = "new"  # "new" | "profile"
+    st.session_state["page"] = "new"
 if "active_record_id" not in st.session_state:
     st.session_state["active_record_id"] = None
 if "upload_counter" not in st.session_state:
@@ -104,7 +104,6 @@ if not st.session_state["user"]:
 user = st.session_state["user"]
 user_id = user["user_id"]
 
-# Top navigation bar (works on mobile & desktop without needing the sidebar arrow)
 nav1, nav2, nav3, nav4 = st.columns([2, 2, 1.5, 1.5])
 with nav1:
     if st.button(
