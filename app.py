@@ -26,14 +26,23 @@ init_db()
 
 if "self_check_issues" not in st.session_state:
     st.session_state["self_check_issues"] = run_self_checks()
-if "user" not in st.session_state:
-    st.session_state["user"] = None
 if "page" not in st.session_state:
     st.session_state["page"] = "new"
 if "active_record_id" not in st.session_state:
     st.session_state["active_record_id"] = None
+if "latest_result" not in st.session_state:
+    st.session_state["latest_result"] = None
 if "upload_counter" not in st.session_state:
     st.session_state["upload_counter"] = 0
+
+# Start directly in an accessible guest vault so users never hit a login wall first
+if "user" not in st.session_state or not st.session_state["user"]:
+    st.session_state["user"] = create_or_login_user(
+        email="guest@mediguide.local",
+        display_name="Guest User",
+        pin="0000",
+        auth_provider="guest",
+    )
 
 
 def _inject_visual_styles():
@@ -63,7 +72,7 @@ def _inject_visual_styles():
             border-radius: 16px;
             padding: 12px 14px;
             margin-bottom: 8px;
-            min-height: 104px;
+            min-height: 96px;
         }
         .mg-card-title {
             font-weight: 700;
@@ -75,7 +84,7 @@ def _inject_visual_styles():
             opacity: 0.88;
             line-height: 1.35;
         }
-        /* Make the top-right profile button circular */
+        /* Circular profile button at top right */
         div[data-testid="stHorizontalBlock"] > div:nth-child(3) button {
             border-radius: 999px !important;
             width: 48px !important;
@@ -92,15 +101,12 @@ def _inject_visual_styles():
     )
 
 
-def _go_new_check(preset_notes: str | None = None, preset_title: str | None = None):
+def _go_new_check(clear_result: bool = False):
     st.session_state["page"] = "new"
     st.session_state["active_record_id"] = None
-    st.session_state["upload_counter"] += 1
-    u_key = st.session_state["upload_counter"]
-    if preset_notes is not None:
-        st.session_state[f"new_notes_{u_key}"] = preset_notes
-    if preset_title is not None:
-        st.session_state[f"new_title_{u_key}"] = preset_title
+    if clear_result:
+        st.session_state["latest_result"] = None
+        st.session_state["upload_counter"] += 1
 
 
 def _go_profile(record_id: int | None = None):
@@ -109,80 +115,57 @@ def _go_profile(record_id: int | None = None):
         st.session_state["active_record_id"] = record_id
 
 
-def _render_login_screen():
-    _inject_visual_styles()
-    st.markdown(
-        """
-        <div class="mg-hero">
-            <h2>🩺 MediGuide AI</h2>
-            <p>Simple health report & medicine helper • Auto-saves to your personal vault</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
+def _run_and_save_check(raw_text: str, title: str, lang: str, use_ai: bool, attachment_name: str = ""):
+    user_id = st.session_state["user"]["user_id"]
+    analysis = analyze_health_input(raw_text, language=lang, use_ai=use_ai)
+    new_rec_id, is_new = save_vault_record(
+        user_id=user_id,
+        title=title,
+        doc_category=analysis["doc_category"],
+        is_medical=analysis["is_medical"],
+        redacted_text=analysis["redacted_text"],
+        summary_text=analysis["summary_text"],
+        triage=analysis["triage"],
+        lab_rows=analysis["lab_rows"],
+        routine_items=analysis["routine_items"],
     )
+    if is_new:
+        append_user_message(
+            user_id=user_id,
+            record_id=new_rec_id,
+            role="user",
+            content=raw_text if not attachment_name else f"{raw_text} [{attachment_name}]".strip(),
+            attachment_name=attachment_name,
+        )
+        append_user_message(
+            user_id=user_id,
+            record_id=new_rec_id,
+            role="assistant",
+            content=analysis["summary_text"],
+        )
+    st.session_state["latest_result"] = {
+        "record_id": new_rec_id,
+        "title": title,
+        "summary_text": analysis["summary_text"],
+        "triage": analysis["triage"],
+        "lab_rows": analysis["lab_rows"],
+        "routine_items": analysis["routine_items"],
+    }
 
-    if st.session_state.get("self_check_issues"):
-        st.warning("Self-check notice: " + " | ".join(st.session_state["self_check_issues"]))
-
-    col_g, col_e = st.columns(2)
-
-    with col_g:
-        st.subheader("Quick Google Sign-In")
-        g_email = st.text_input("Google Account Email", placeholder="you@gmail.com", key="g_email")
-        g_name = st.text_input("Display Name (optional)", placeholder="Your Name", key="g_name")
-        if st.button("Continue with Google", type="primary", use_container_width=True):
-            try:
-                user = create_or_login_user(
-                    email=g_email,
-                    display_name=g_name,
-                    pin="google-auth",
-                    auth_provider="google",
-                )
-                st.session_state["user"] = user
-                st.session_state["page"] = "new"
-                st.session_state["active_record_id"] = None
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
-
-    with col_e:
-        st.subheader("Email & PIN Vault")
-        e_email = st.text_input("Email Address", placeholder="member@example.com", key="e_email")
-        e_name = st.text_input("Full Name", placeholder="Your Name", key="e_name")
-        e_pin = st.text_input("4+ Digit Vault PIN", type="password", placeholder="e.g. 4829", key="e_pin")
-        if st.button("Open Private Vault", use_container_width=True):
-            try:
-                user = create_or_login_user(
-                    email=e_email,
-                    display_name=e_name,
-                    pin=e_pin,
-                    auth_provider="email_pin",
-                )
-                st.session_state["user"] = user
-                st.session_state["page"] = "new"
-                st.session_state["active_record_id"] = None
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
-
-
-if not st.session_state["user"]:
-    _render_login_screen()
-    st.stop()
 
 _inject_visual_styles()
 user = st.session_state["user"]
 user_id = user["user_id"]
 
-# Top Bar: Left = New Check / Back, Center = Language pill, Right = Circular Profile Button
+# Top Bar: Left = Title / Back, Center = Language selector, Right = Circular Profile Button
 top_l, top_m, top_r = st.columns([3, 2, 1])
 with top_l:
     if st.session_state["page"] == "profile":
-        if st.button("← Back to Health Check", type="primary", use_container_width=True):
-            _go_new_check()
+        if st.button("← Back to Main", width="stretch"):
+            _go_new_check(clear_result=False)
             st.rerun()
     else:
-        st.markdown("**🩺 MediGuide AI** • *Educational Aid Only*")
+        st.markdown("**🩺 MediGuide AI** • *Free Health Vault*")
 with top_m:
     language = st.selectbox(
         "Language",
@@ -196,7 +179,7 @@ with top_m:
         st.session_state["user"]["preferred_lang"] = language
         st.rerun()
 with top_r:
-    profile_help = "My Profile & Saved Vault" if st.session_state["page"] != "profile" else "Profile Active"
+    profile_help = "Open Profile & Saved Vault" if st.session_state["page"] != "profile" else "Profile Active"
     if st.button("👤", key="circle_profile_btn", help=profile_help):
         _go_profile()
         st.rerun()
@@ -225,7 +208,7 @@ def _render_record_detail(record: dict):
                 }
                 for r in record["lab_rows"]
             ],
-            use_container_width=True,
+            width="stretch",
         )
 
     routine_items = record.get("routine_items") or []
@@ -338,12 +321,46 @@ if st.session_state["page"] == "profile":
     st.markdown(
         f"""
         <div class="mg-hero">
-            <h2>👤 {user['display_name']} — Saved Health Vault</h2>
-            <p>{user['email']} • Sign-in: {user['auth_provider']} • Tap any saved item below to view trends, checklist & chat</p>
+            <h2>👤 {user['display_name']} — Saved Vault</h2>
+            <p>{user['email']} • Mode: {user['auth_provider']} • Tap any saved item to view details, checklist & chat</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+    with st.expander("Personal Account / Switch Profile (Optional)"):
+        acc_email = st.text_input("Email", placeholder="you@gmail.com", key="prof_acc_email")
+        acc_name = st.text_input("Name", placeholder="Your Name", key="prof_acc_name")
+        acc_pin = st.text_input("4+ Digit PIN (leave blank for Google quick sign-in)", type="password", key="prof_acc_pin")
+        c_g, c_p = st.columns(2)
+        with c_g:
+            if st.button("Use Google Account", width="stretch"):
+                try:
+                    switched = create_or_login_user(
+                        email=acc_email,
+                        display_name=acc_name,
+                        pin="google-auth",
+                        auth_provider="google",
+                    )
+                    st.session_state["user"] = switched
+                    st.session_state["active_record_id"] = None
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+        with c_p:
+            if st.button("Open PIN Vault", width="stretch"):
+                try:
+                    switched = create_or_login_user(
+                        email=acc_email,
+                        display_name=acc_name,
+                        pin=acc_pin,
+                        auth_provider="email_pin",
+                    )
+                    st.session_state["user"] = switched
+                    st.session_state["active_record_id"] = None
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
 
     with st.expander("Vault Backup / Restore (.json)"):
         st.download_button(
@@ -374,14 +391,14 @@ if st.session_state["page"] == "profile":
                 }
                 for t in trends
             ],
-            use_container_width=True,
+            width="stretch",
         )
 
     st.divider()
     st.markdown("### 🗂️ Saved Checks & Chats")
     records = list_user_vault_records(user_id)
     if not records:
-        st.info("No saved checks yet. Tap **← Back to Health Check** to upload a file or enter notes.")
+        st.info("No saved checks yet. Tap **← Back to Main** to upload a file, type notes, or tap a feature card.")
     else:
         for item in records:
             badge = "🩺" if item["is_medical"] else "📄"
@@ -389,7 +406,7 @@ if st.session_state["page"] == "profile":
             if st.button(
                 f"{badge} {item['title']}  •  {item['created_at']}" + ("  [Open]" if is_selected else ""),
                 key=f"prof_rec_{item['id']}",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state["active_record_id"] = item["id"]
                 st.rerun()
@@ -401,19 +418,12 @@ if st.session_state["page"] == "profile":
                 st.divider()
                 _render_record_detail(loaded)
 
-    st.divider()
-    if st.button("Sign Out", use_container_width=True):
-        st.session_state["user"] = None
-        st.session_state["page"] = "new"
-        st.session_state["active_record_id"] = None
-        st.rerun()
-
 else:
     st.markdown(
         """
         <div class="mg-hero">
             <h2>Upload Report or Describe Symptoms / Medicines</h2>
-            <p>Every check auto-saves to your Profile Vault (tap the circular 👤 button above anytime)</p>
+            <p>Instant results & auto-save • Tap any feature card below to run right away</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -434,19 +444,14 @@ else:
             except Exception:
                 pass
 
-    doc_title = st.text_input(
-        "Title (optional)",
-        placeholder="e.g., Sugar & Thyroid Report",
-        key=f"new_title_{u_key}",
-    )
     notes_input = st.text_area(
         "Description / Lab Values / Medicine Timing",
-        height=115,
-        placeholder="Type or paste values or questions, e.g., Fasting Blood Glucose 124 mg/dL, TSH 5.4 mIU/L, take tablet after food...",
+        height=105,
+        placeholder="Type values, symptoms, or medicine timing, e.g., Fasting Blood Glucose 124 mg/dL, tablet after food...",
         key=f"new_notes_{u_key}",
     )
 
-    if st.button("Analyze & Save to Profile", type="primary", use_container_width=True):
+    if st.button("Analyze Now", type="primary", width="stretch"):
         extracted_txt = ""
         extract_note = ""
         if uploaded is not None:
@@ -465,77 +470,56 @@ else:
                 else "Please upload a file or type a description first."
             )
         else:
-            analysis = analyze_health_input(combined_raw, language=language, use_ai=use_ai)
-            if extract_note:
-                analysis["summary_text"] = f"{analysis['summary_text']}\n\n*{extract_note}*"
-            chosen_title = doc_title.strip() or (uploaded.name if uploaded else notes_input.strip()[:45] or "Health Check")
-            new_rec_id, is_new = save_vault_record(
-                user_id=user_id,
+            chosen_title = uploaded.name if uploaded else (notes_input.strip()[:45] or "Health Check")
+            _run_and_save_check(
+                raw_text=combined_raw,
                 title=chosen_title,
-                doc_category=analysis["doc_category"],
-                is_medical=analysis["is_medical"],
-                redacted_text=analysis["redacted_text"],
-                summary_text=analysis["summary_text"],
-                triage=analysis["triage"],
-                lab_rows=analysis["lab_rows"],
-                routine_items=analysis["routine_items"],
+                lang=language,
+                use_ai=use_ai,
+                attachment_name=uploaded.name if uploaded else "",
             )
-            if is_new:
-                if notes_input.strip():
-                    append_user_message(
-                        user_id=user_id,
-                        record_id=new_rec_id,
-                        role="user",
-                        content=notes_input.strip(),
-                        attachment_name=uploaded.name if uploaded else "",
-                    )
-                append_user_message(
-                    user_id=user_id,
-                    record_id=new_rec_id,
-                    role="assistant",
-                    content=analysis["summary_text"],
-                    attachment_name=uploaded.name if uploaded and not notes_input.strip() else "",
-                )
-            st.success("Saved to your **Profile Vault**.")
-            st.markdown(analysis["summary_text"])
-            if st.button("Open Full Report & Follow-Up Chat", use_container_width=True):
-                _go_profile(new_rec_id)
-                st.rerun()
+            if extract_note and st.session_state["latest_result"]:
+                st.session_state["latest_result"]["summary_text"] += f"\n\n*{extract_note}*"
+            st.rerun()
 
-    st.markdown("### ⚡ Quick Feature Cards (Tap to Load & Test)")
+    st.markdown("### ⚡ Tap a Feature to Run Immediately")
     c1, c2 = st.columns(2)
     with c1:
         st.markdown(
             """
             <div class="mg-card">
                 <div class="mg-card-title">🧪 Lab Range & Triage</div>
-                <div class="mg-card-desc">Checks blood sugar, HbA1c, TSH, hemoglobin & vitamin D ranges with doctor questions.</div>
+                <div class="mg-card-desc">Checks sugar, HbA1c, TSH & hemoglobin ranges with doctor questions.</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button("Load Lab Sample", key="card_lab", use_container_width=True):
-            _go_new_check(
-                preset_title="Fasting Sugar & Thyroid Check",
-                preset_notes="Fasting Blood Glucose 124 mg/dL, HbA1c 6.2%, TSH 5.4 mIU/L, Hemoglobin 13.5 g/dL",
+        if st.button("Run Lab Check", key="run_card_lab", width="stretch"):
+            _run_and_save_check(
+                raw_text="Fasting Blood Glucose 124 mg/dL, HbA1c 6.2%, TSH 5.4 mIU/L, Hemoglobin 13.5 g/dL",
+                title="Lab Range & Triage Check",
+                lang=language,
+                use_ai=use_ai,
             )
             st.rerun()
 
         st.markdown(
             """
             <div class="mg-card">
-                <div class="mg-card-title">🌐 Kannada / English Switch</div>
-                <div class="mg-card-desc">Switches explanations, triage notes & checklists between English and Kannada.</div>
+                <div class="mg-card-title">🌐 Kannada Mode Demo</div>
+                <div class="mg-card-desc">Switches to Kannada and runs a sample health & routine check in one tap.</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button("Switch to Kannada Demo", key="card_kn", use_container_width=True):
+        if st.button("Run in Kannada", key="run_card_kn", width="stretch"):
             update_user_language(user_id, "Kannada")
             st.session_state["user"]["preferred_lang"] = "Kannada"
-            _go_new_check(
-                preset_title="ಕನ್ನಡ ವರದಿ ಪರಿಶೀಲನೆ (Kannada Check)",
-                preset_notes="Fasting Blood Glucose 118 mg/dL, take tablet after breakfast, morning walk 30 min",
+            _run_and_save_check(
+                raw_text="Fasting Blood Glucose 118 mg/dL, take tablet after breakfast, morning walk 30 min",
+                title="ಕನ್ನಡ ಆರೋಗ್ಯ ಪರಿಶೀಲನೆ",
+                lang="Kannada",
+                use_ai=use_ai,
             )
             st.rerun()
 
@@ -544,15 +528,17 @@ else:
             """
             <div class="mg-card">
                 <div class="mg-card-title">💊 Medicine & Care Checklist</div>
-                <div class="mg-card-desc">Turns medicine timing & care notes into an interactive checklist you can tick off.</div>
+                <div class="mg-card-desc">Generates a daily tablet & care checklist and saves it to your profile.</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button("Load Medicine Sample", key="card_med", use_container_width=True):
-            _go_new_check(
-                preset_title="Daily Medicine & Routine",
-                preset_notes="Take tablet after breakfast and night dinner, drink water, recheck sugar after 2 weeks",
+        if st.button("Run Medicine Routine", key="run_card_med", width="stretch"):
+            _run_and_save_check(
+                raw_text="Take tablet after breakfast and night dinner, drink water, walk 30 min, recheck after 2 weeks",
+                title="Medicine & Care Routine",
+                lang=language,
+                use_ai=use_ai,
             )
             st.rerun()
 
@@ -560,14 +546,38 @@ else:
             """
             <div class="mg-card">
                 <div class="mg-card-title">🛡️ Privacy & Non-Medical Filter</div>
-                <div class="mg-card-desc">Masks personal phone/name details and flags non-medical files before analysis.</div>
+                <div class="mg-card-desc">Tests personal info redaction and non-medical bill filtering in one tap.</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button("Test Non-Medical Filter", key="card_filter", use_container_width=True):
-            _go_new_check(
-                preset_title="Shop Bill / Invoice Filter Check",
-                preset_notes="Tax Invoice GSTIN 29ABCDE1234F1Z5 Purchase Order Total Amount Rs 4200",
+        if st.button("Run Filter & Privacy Test", key="run_card_filter", width="stretch"):
+            _run_and_save_check(
+                raw_text="Patient Ramesh Rao, phone 9876543210, email ramesh@example.com, Tax Invoice GSTIN 29ABCDE1234F1Z5 Total Rs 4200",
+                title="Privacy & Non-Medical Filter Test",
+                lang=language,
+                use_ai=use_ai,
             )
+            st.rerun()
+
+    latest = st.session_state.get("latest_result")
+    if latest:
+        st.divider()
+        st.success(f"Result ready & saved to Profile Vault: **{latest['title']}**")
+        st.markdown(latest["summary_text"])
+        if latest.get("lab_rows"):
+            st.dataframe(
+                [
+                    {
+                        "Marker": r["Marker"],
+                        "Your Value": r["Your Value"],
+                        "Reference Range": r["Reference Range"],
+                        "Status": r["Status"],
+                    }
+                    for r in latest["lab_rows"]
+                ],
+                width="stretch",
+            )
+        if st.button("Open Full Checklist & Follow-Up Chat →", type="primary", width="stretch"):
+            _go_profile(latest["record_id"])
             st.rerun()
