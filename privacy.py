@@ -23,6 +23,7 @@ NON_MEDICAL_SIGNALS = {
     "invoice", "gstin", "tax invoice", "purchase order", "syllabus", "semester",
     "university seat number", "usn", "exam timetable", "flight", "pnr", "irctc",
     "bank statement", "ifsc", "account balance", "lease agreement", "terms and conditions",
+    "study notes", "non-report document", "educational study summaries", "key study takeaways",
 }
 
 
@@ -46,9 +47,26 @@ def assess_document_relevance(text: str, lab_rows: list[dict] | None = None) -> 
             "reason": "No readable text could be extracted from the file.",
         }
 
+    study_or_non_med = any(
+        sig in low
+        for sig in (
+            "study notes",
+            "non-report document",
+            "educational study summaries",
+            "key study takeaways",
+            "do not represent individual patient laboratory measurements",
+        )
+    )
     med_hits = sum(1 for kw in MEDICAL_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", low))
     non_med_hits = sum(1 for kw in NON_MEDICAL_SIGNALS if kw in low)
     has_labs = bool(lab_rows)
+
+    if study_or_non_med and not has_labs:
+        return {
+            "is_medical": False,
+            "category": "study_notes_non_report",
+            "reason": "This file is an educational study note rather than an individual patient lab report or prescription.",
+        }
 
     if has_labs or med_hits >= 2:
         return {
