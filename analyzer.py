@@ -1,9 +1,6 @@
 import io
 import os
 import re
-from google.genai import types
-from PIL import Image, ImageOps
-from pypdf import PdfReader
 from privacy import assess_document_relevance, redact_pii
 
 TYPO_FIXES = {
@@ -110,6 +107,31 @@ def _get_gemini_client():
         return None
 
 
+def _read_pdf_text(raw_bytes: bytes) -> str:
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages = []
+        for idx, page in enumerate(reader.pages[:20]):
+            ptxt = (page.extract_text() or "").strip()
+            if ptxt:
+                pages.append(f"[Page {idx + 1}] {ptxt}")
+        return "\n".join(pages).strip()[:15000]
+    except Exception:
+        return ""
+
+
+def _prepare_pil_image(raw_bytes: bytes):
+    try:
+        from PIL import Image, ImageOps
+        img = Image.open(io.BytesIO(raw_bytes))
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        img.thumbnail((1600, 1600))
+        return img
+    except Exception:
+        return None
+
+
 def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
     if uploaded_file is None:
         return "", "No file attached."
@@ -129,22 +151,14 @@ def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
         return txt, "Extracted text from TXT file." if txt else "TXT file contained no text."
 
     if low.endswith(".pdf"):
-        try:
-            reader = PdfReader(io.BytesIO(raw_bytes))
-            pages = []
-            for idx, page in enumerate(reader.pages[:20]):
-                ptxt = (page.extract_text() or "").strip()
-                if ptxt:
-                    pages.append(f"[Page {idx + 1}] {ptxt}")
-            combined = "\n".join(pages).strip()
-            if combined:
-                return combined[:15000], f"Extracted text from {len(pages)} PDF page(s)."
-        except Exception:
-            pass
+        combined = _read_pdf_text(raw_bytes)
+        if combined:
+            return combined, "Extracted text from PDF."
 
         client = _get_gemini_client()
         if client and len(raw_bytes) <= 8 * 1024 * 1024:
             try:
+                from google.genai import types
                 resp = client.models.generate_content(
                     model="gemini-2.5-flash",
                     contents=[
@@ -163,10 +177,10 @@ def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
         client = _get_gemini_client()
         if not client:
             return "", "Image received. Set GEMINI_API_KEY to read images automatically, or type details in chat."
+        img = _prepare_pil_image(raw_bytes)
+        if img is None:
+            return "", "Could not decode image file. Try uploading a standard PNG or JPG."
         try:
-            img = Image.open(io.BytesIO(raw_bytes))
-            img = ImageOps.exif_transpose(img).convert("RGB")
-            img.thumbnail((1600, 1600))
             resp = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=[
